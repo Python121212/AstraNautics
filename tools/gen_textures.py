@@ -1,9 +1,22 @@
 #!/usr/bin/env python3
-"""Generate the 16x16 block textures for AstraNautics (pure Python, no Pillow).
+"""Generate the 16x16 block textures that are drawn in code (pure Python, no Pillow).
 
-Writes (v3.2.0: the physics assembler block is gone, the switch is the only block):
+Everything here follows one house style, which is also what the hand-drawn textures in
+this mod follow:
+
+  * 16x16, one material per block, 5-7 shades of it, never more than that.
+  * light comes from the top-left: top faces are the lightest, bottom faces the darkest,
+    and every side has a 1px light edge along its top and a 1px dark edge along its bottom.
+  * a 1px outline in a dark version of the material, so the block still reads as a block
+    against a busy background.
+  * one accent colour only (copper, brass or the indicator LED), used sparingly, so the
+    eye finds the working part of the machine.
+  * wear is noise, not detail: +/- 4-9 on the channels, never a texture of its own.
+
+Writes:
   textures/block/physics_switch_off.png         switch, OFF
   textures/block/physics_switch_on.png          switch, ON
+  textures/block/sail.png                       sail canvas
 
 Run from the repository root:
     python3 tools/gen_textures.py
@@ -161,10 +174,70 @@ def switch(on: bool) -> Canvas:
     return canvas
 
 
+# ------------------------------------------------------------------------- palette
+# One material = one column of shades (darkest to lightest). Textures pick from these
+# instead of inventing colours per block, which is what keeps 30 blocks looking like one
+# mod. Copper/brass accents are deliberately the only warm colours in the set.
+PALETTE: dict[str, tuple[Color, ...]] = {
+    "iron_dark": ((30, 32, 37), (54, 58, 66), (78, 83, 92), (104, 110, 120), (140, 146, 158)),
+    "canvas": ((150, 144, 122), (176, 168, 144), (204, 197, 174), (216, 210, 190), (236, 231, 214)),
+    "sail_red": ((120, 34, 34), (160, 48, 44), (196, 66, 56)),
+    "rope": ((104, 88, 60), (132, 112, 78), (158, 136, 96)),
+    "copper": ((96, 54, 30), (140, 82, 46), (176, 108, 62), (206, 138, 84)),
+}
+
+
+def shade(color: Color, factor: float) -> Color:
+    return (clamp(color[0] * factor), clamp(color[1] * factor), clamp(color[2] * factor))
+
+
+def weave(canvas: Canvas, base: Color, seed: int) -> None:
+    """Plain-weave cloth: alternating over/under threads, plus a little slack."""
+    for y in range(SIZE):
+        for x in range(SIZE):
+            over = (x + y) % 4 < 2
+            grain = 1.0 if over else 0.93
+            slack = (((x * 13 + y * 7 + seed) % 5) - 2) * 0.012
+            canvas[y][x] = shade(base, grain + slack)
+
+
+def sail() -> Canvas:
+    """Cream canvas: horizontal weave, two stitched seams, light top edge, dark hem."""
+    edge, seam, mid, light, hi = PALETTE["canvas"]
+    canvas = blank(light)
+
+    # plain weave: every other row is a darker thread, with a little slack in it
+    for y in range(SIZE):
+        for x in range(SIZE):
+            slack = (((x * 29 + y * 11) % 7) - 3) * 0.006
+            canvas[y][x] = shade(mid if y % 2 == 0 else light, 1.0 + slack)
+
+    # seams: one shadowed thread each, with the cloth bulging slightly either side of it
+    for seam_x in (5, 11):
+        for y in range(SIZE):
+            canvas[y][seam_x] = seam
+            canvas[y][seam_x - 1] = shade(canvas[y][seam_x - 1], 1.03)
+            canvas[y][seam_x + 1] = shade(canvas[y][seam_x + 1], 1.03)
+
+    # lit top edge, and a hem along the bottom with stitches every other pixel
+    for x in range(SIZE):
+        canvas[0][x] = hi
+        canvas[1][x] = light if x % 2 == 0 else mid
+        canvas[15][x] = edge
+        canvas[14][x] = shade(edge, 1.18) if x % 2 == 1 else light
+
+    # dark 1px outline down the left and right, so it still reads as a block
+    for y in range(SIZE):
+        canvas[y][0] = shade(edge, 0.95)
+        canvas[y][15] = shade(edge, 0.95)
+    return canvas
+
+
 def main() -> int:
     write_png(os.path.join(OUT_DIR, "physics_switch_off.png"), switch(on=False))
     write_png(os.path.join(OUT_DIR, "physics_switch_on.png"), switch(on=True))
-    print(f"wrote 2 textures to {os.path.relpath(OUT_DIR)}")
+    write_png(os.path.join(OUT_DIR, "sail.png"), sail())
+    print(f"wrote 3 textures to {os.path.relpath(OUT_DIR)}")
     return 0
 
 

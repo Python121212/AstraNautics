@@ -61,4 +61,59 @@ class HullVolumeTest {
     void emptyHullIsZero() {
         assertTrue(HullVolume.enclosedCells(Set.of()) == 0);
     }
+
+    // ------------------------------------------------------------------ balloon air
+
+    @Test
+    void sealedEnvelopeFillsWithAir() {
+        // the same shell, this time read as a balloon: radius 2 seals 27 m3 of hot air
+        assertEquals(27, HullVolume.enclosedAirCells(shell(2), shell(2)));
+        assertEquals(1, HullVolume.enclosedAirCells(shell(1), shell(1)));
+    }
+
+    @Test
+    void aBalloonWithAHoleIsNotABalloon() {
+        Set<BlockPos> envelope = shell(2);
+        envelope.remove(new BlockPos(2, 0, 0));
+
+        assertEquals(0, HullVolume.enclosedAirCells(envelope, envelope));
+    }
+
+    @Test
+    void onlyTheEnvelopeSkinHoldsAir() {
+        // A wooden hull around the balloon does not seal it: the skin has to be envelope.
+        Set<BlockPos> envelope = shell(1);
+        Set<BlockPos> solid = new HashSet<>(envelope);
+        solid.addAll(shell(3));
+
+        assertEquals(1, HullVolume.enclosedAirCells(solid, envelope));
+    }
+
+    @Test
+    void blocksInsideTheBalloonAreNotAir() {
+        Set<BlockPos> envelope = shell(2);
+        Set<BlockPos> solid = new HashSet<>(envelope);
+        solid.add(new BlockPos(0, 0, 0));
+        solid.add(new BlockPos(1, 0, 0));
+
+        assertEquals(25, HullVolume.enclosedAirCells(solid, envelope));
+    }
+
+    @Test
+    void aSolidPileOfEnvelopesHasNoVolume() {
+        Set<BlockPos> solid = new HashSet<>();
+        for (int x = 0; x < 3; x++) {
+            for (int y = 0; y < 3; y++) {
+                for (int z = 0; z < 3; z++) {
+                    solid.add(new BlockPos(x, y, z));
+                }
+            }
+        }
+        assertEquals(0, HullVolume.enclosedAirCells(solid, solid));
+    }
+
+    @Test
+    void noEnvelopeAtAllIsZero() {
+        assertEquals(0, HullVolume.enclosedAirCells(shell(2), Set.of()));
+    }
 }

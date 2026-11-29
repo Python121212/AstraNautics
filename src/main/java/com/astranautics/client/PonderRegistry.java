@@ -30,6 +30,7 @@ public final class PonderRegistry {
         register("pitch_rotator", ModItems.PITCH_ROTATOR.get(), 2);
         register("anchor", ModItems.ANCHOR.get(), 2);
         register("hook", ModItems.HOOK.get(), 2);
+        register("sail", ModItems.SAIL.get(), 2);
     }
 
     private PonderRegistry() {

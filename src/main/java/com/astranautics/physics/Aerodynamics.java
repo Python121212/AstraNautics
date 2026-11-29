@@ -95,6 +95,26 @@ public final class Aerodynamics {
     }
 
     /**
+     * Mass units the balloons hold up at sea level, before pressure.
+     *
+     * <p>Two models, one switch. The default counts the air <em>sealed inside</em> the
+     * envelopes, the way Create: Aeronautics does: a closed 5x5x5 envelope is 27 m3 and lifts
+     * {@code volume * liftPerVolume}, a hole in the skin and it lifts nothing, and a bigger
+     * balloon is worth disproportionately more than a bigger pile of blocks. The legacy model
+     * counts blocks instead.
+     * </p>
+     */
+    public static double liftUnits(ShipStructure structure) {
+        if (structure == null) {
+            return 0.0D;
+        }
+        if (AstraConfig.BALLOON_AIRTIGHT.get()) {
+            return structure.balloonVolume() * AstraConfig.BALLOON_LIFT_PER_VOLUME.get();
+        }
+        return structure.balloonCount() * AstraConfig.BALLOON_LIFT.get();
+    }
+
+    /**
      * True when the balloons hold up more than the hull weighs <em>at its current altitude</em>,
      * i.e. it wants to rise.
      */
@@ -102,9 +122,38 @@ public final class Aerodynamics {
         if (structure == null || structure.balloonCount() <= 0) {
             return false;
         }
-        double lift = structure.balloonCount() * AstraConfig.BALLOON_LIFT.get()
-                * airPressure(body.position.y);
+        double lift = liftUnits(structure) * airPressure(body.position.y);
         return lift > body.getMass() * 1.02D;
+    }
+
+    /**
+     * The three numbers a pilot wants on one line: how heavy the hull is, what is holding it
+     * up, and what is pushing it along. Everything is in the same unit as {@link RigidBody#getMass()}.
+     *
+     * @param weight hull mass
+     * @param lift   balloon lift right now (volume times pressure)
+     * @param thrust total propeller thrust right now, along whichever way each one points
+     */
+    public record Summary(double weight, double lift, double thrust) {
+    }
+
+    /** What the hull weighs and what is acting on it, for the status readout. */
+    public static Summary summarise(RigidBody body, ShipStructure structure, RpmSource rpm) {
+        double pressure = airPressure(body.position.y);
+        double thrust = 0.0D;
+        if (structure != null) {
+            Vector3d direction = new Vector3d();
+            for (ShipStructure.ThrustSource thruster : structure.thrusters()) {
+                body.getRotationMatrix().transform(thruster.localDirection, direction);
+                double power = thrustPower(rpm, thruster);
+                double airflow = AstraConfig.PROPELLER_AIRFLOW.get()
+                        * Propellers.airflowFactor(thruster.sails) * power;
+                double factor = thrustFactor(body.linearVelocity.dot(direction), airflow);
+                thrust += AstraConfig.PROPELLER_THRUST.get() * pressure * power
+                        * Propellers.thrustFactor(thruster.sails) * factor;
+            }
+        }
+        return new Summary(body.getMass(), liftUnits(structure) * pressure, thrust);
     }
 
     // ------------------------------------------------------------------ per tick
@@ -156,8 +205,7 @@ public final class Aerodynamics {
         if (structure.balloonCount() <= 0) {
             return;
         }
-        double lift = AstraConfig.BALLOON_LIFT.get() * structure.balloonCount()
-                * params.gravity * pressure * TICK_SECONDS;
+        double lift = liftUnits(structure) * params.gravity * pressure * TICK_SECONDS;
         if (lift <= MIN_IMPULSE) {
             return;
         }
@@ -174,21 +222,23 @@ public final class Aerodynamics {
         if (perBlock <= MIN_IMPULSE) {
             return;
         }
-        double airflow = AstraConfig.PROPELLER_AIRFLOW.get();
+        double baseAirflow = AstraConfig.PROPELLER_AIRFLOW.get();
         boolean torque = AstraConfig.PROPELLER_TORQUE.get();
         Vector3d direction = new Vector3d();
 
         for (ShipStructure.ThrustSource thruster : structure.thrusters()) {
             rotation.transform(thruster.localDirection, direction);
             double forward = body.linearVelocity.dot(direction);
+            double power = thrustPower(rpm, thruster);
+            // Sails, exactly as in Create: Aeronautics - thrust goes as n^1.5, the airflow that
+            // sets the top speed only as sqrt(n). More sails therefore lift more, rather than
+            // only going a little faster. Rotation from the drivetrain raises both.
+            double sailsPush = Propellers.thrustFactor(thruster.sails);
+            double airflow = baseAirflow * Propellers.airflowFactor(thruster.sails) * power;
             double factor = thrustFactor(forward, airflow);
             if (factor <= 0.0D) {
                 continue;
             }
-            // Rotation from a drivetrain is what separates a propeller from a fan: bolted on
-            // with no engine it still pushes, but an engine-driven one pushes up to
-            // (1 + thrustBoost) times harder.
-            double power = thrustPower(rpm, thruster);
             // Aeronautics applies propeller thrust at the centre of mass so an aircraft does
             // not roll or yaw from its own engines; the torque option is there for players who
             // want an outboard motor that also turns the boat.
@@ -197,7 +247,7 @@ public final class Aerodynamics {
             } else {
                 world.set(body.position);
             }
-            body.applyImpulseAt(impulse.set(direction).mul(perBlock * factor * power), world);
+            body.applyImpulseAt(impulse.set(direction).mul(perBlock * factor * power * sailsPush), world);
         }
     }
 

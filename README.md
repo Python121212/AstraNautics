@@ -3,7 +3,7 @@
 Minecraft **1.20.1 / Forge 47.x** 向けの MOD です。
 
 - Mod ID: `astranautics`
-- Version: `3.12.0`
+- Version: `3.13.0`
 - Minecraft: `1.20.1`（`[1.20.1,1.21)`）
 - Forge: `47.x`（`[47,)`）
 - Java: 17
@@ -225,7 +225,7 @@ python3 tools/gen_textures.py
 
 | ブロック | 役割 |
 | --- | --- |
-| `astranautics:balloon` | 浮力。1 個で `balloonLift`（既定 1.5）ぶんの質量を支えます。片側に固めると船が傾きます |
+| `astranautics:balloon` | 気球の**殻**。v3.13 から、支えるのは**密閉された内部の空気**です（1 m³ あたり `balloonLiftPerVolume`、既定 2.0） |
 | `astranautics:propeller` | 推力。設置時に向いている方向へ押します。船体上で**右クリック**すると回り始めます |
 
 * 気球 4 個 + 白ウール / プロペラは鉄 4 + レッドストーンでクラフトできます
@@ -235,8 +235,10 @@ python3 tools/gen_textures.py
   p(y) に比例するので、船は「浮力 × p(y) = 重量」の高度で釣り合い、**それ以上は上がれません**
 * プロペラの推力は**流速で頭打ち**（既定 24 ブロック/秒）。プロペラを増やしても最高速度は変わりません
 * 気球は 1 個あたり抵抗も増やします（大きい気球船が遅い理由）
-* 調整は `config/astranautics-common.toml` の `[aerodynamics]`（`balloonLift` / `propellerThrust` /
-  `propellerAirflow` / `pressureFalloff` / `airDrag` / `balloonDrag` / `waterDensity` / `waterDrag`）
+* **気球は必ず袋状に閉じてください**。1 マスでも穴があると空気が漏れて浮力 0 になります（素手右クリックで警告）
+* 調整は `config/astranautics-common.toml` の `[aerodynamics]`（`balloonAirtight` / `balloonLiftPerVolume` /
+  `propellerThrust` / `propellerAirflow` / `pressureFalloff` / `airDrag` / `balloonDrag` /
+  `waterDensity` / `waterDrag`）。旧来の「1 ブロック = 1.5」に戻すには `balloonAirtight = false`
 
 ## 駆動系（v3.7.0）— エンジンは自分で組む
 
@@ -308,6 +310,54 @@ python3 tools/gen_textures.py
   蒸気エンジン（銅のボイラー＋焚き口、点火で炎が灯る）、プロペラ（4 枚羽根、回転で明るく）を描き直し
 * **がくがく対策** — 立っている高さのサンプリング誤差（数 mm）を毎 tick 追いかけていたのをやめました。
   2 cm 以内の差は**前の高さを維持**し、位置が変わらない限り `setPos` を呼びません
+
+## Create: Aeronautics 再レビュー（v3.13.0）
+
+Create: Aeronautics / Sable を**一次情報から読み直し**、ブロック仕様・計算式・テクスチャ手法・操作方法を
+この MOD と突き合わせました。全文は **[docs/CREATE_AERONAUTICS_REVIEW.md](docs/CREATE_AERONAUTICS_REVIEW.md)**、
+要点だけここに書きます。
+
+### 本家の式と、こちらの式
+
+| | Create: Aeronautics | AstraNautics |
+| --- | --- | --- |
+| 気圧 | `bar = e^(-0.004(y-63))` | 同じ式（`pressureFalloff`） |
+| 推力 | `F = v·C_T·n^1.5·(1−V/airflow)·bar`、`airflow = √n·v·C_A`（`C_T=0.2`, `C_A=0.05`） | `推力 = 80·p·(n/2)^1.5·power·(1−V/airflow)`、`airflow = 24·√(n/2)·power` |
+| 最高速 | `airflow` が 0 になる速度。回転数に比例 | 同じ。エンジン回転数 `power` が推力と最高速の両方に掛かる |
+| 気球 | **密閉された熱気の体積** × 気圧。穴があれば 0。5〜500 m³（バーナー） | **密閉された体積** × `balloonLiftPerVolume` × 気圧。穴があれば 0 |
+| 質量 | 0.25 / 0.5 / 1 / 2 / 4 kpg（羊毛 / 木 / 標準 / 石 / 貯蔵ブロック） | 相対密度 0.15〜12（材質別、`massScale` で一括調整） |
+| トルク | プロペラは**トルクを生まない**例外あり | 既定で重心に作用（`propellerTorque = true` で船上の位置） |
+| 姿勢安定 | Gyroscopic propeller bearing（最大 12°、256 RPM で 0.05 rad/tick） | 未実装（次の候補） |
+
+### 帆（`astranautics:sail`）
+
+プロペラの羽根です。**回っているプロペラに触れるように置く**と帆として数えられます。
+
+| 帆の枚数 | 推力 | 最高速 |
+| --- | --- | --- |
+| 0〜1 | 0.35 倍（ファン） | 0.71 倍 |
+| **2** | **1.0 倍（定格）** | **1.0 倍** |
+| 4 | 2.8 倍 | 1.41 倍 |
+| 9 | 9.5 倍 | 2.12 倍 |
+| 16（上限） | 22.6 倍 | 2.83 倍 |
+
+推力が枚数の **1.5 乗**、最高速が **0.5 乗**で伸びるので、帆は「重い物を持ち上げる」方向に効きます
+（本家と同じ形）。1 枚も付けないプロペラも 0.35 倍で動くので、既存の船はそのまま飛びます。
+
+### 気球は「袋」になりました
+
+熱気は**密閉された内部**にしか入りません。
+
+* 5×5×5 の袋 = 内部 27 m³ → 海面で 54 質量単位の浮力（殻 98 個の重さ 24.5 を引いても 29.5 を吊れる）
+* **大きく作るほど得**（体積 ∝ 辺³、殻の重さ ∝ 辺²）
+* 1 マスでも穴があると浮力 0。素手右クリックで「気球が密閉されていません」と出ます
+* 袋の中に置いたブロック（シャフト・バーナー役）は空気として数えません
+* 旧来の「1 ブロック = 1.5」に戻したいときは `[aerodynamics] balloonAirtight = false`
+
+### 状態表示
+
+素手で右クリックすると、質量・速度に加えて
+**重量 / 浮力 / 推力 / 気球の体積 / 帆の枚数**が出ます（本家の Contraption Diagram の簡易版）。
 
 ## フックブロックとブロックの重さ（v3.12.0）
 
@@ -397,6 +447,10 @@ v3.12 では**材質ごとの相対密度**（水 = 1）を持たせています
 
 ## 変更履歴
 
+- **v3.13.0** — **Create: Aeronautics 再レビュー**（`docs/CREATE_AERONAUTICS_REVIEW.md`）と、そこから
+  導いた 2 つの仕様変更：**帆（`sail`）**（プロペラに付けると推力 n^1.5 / 最高速 √n。2 枚で定格）と、
+  **気球の体積モデル**（密閉された殻の内部空気だけが浮く。穴があれば浮力 0。
+  `balloonAirtight = false` で旧方式）。状態表示に重量・浮力・推力・体積・帆数を追加
 - **v3.12.0** — **フックブロック**（物理化した船体に付けて右クリックで**吊り下げて持ち運べる**。
   視線の先にバネで引くので壁にぶつかりながら運ばれ、重い船体ほどゆっくり追従）と、
   **ブロックごとの重さ**（材質別の相対密度。金 12 ＞ 黒曜石 9 ＞ 鉄 7 ＞ 石 2.2 ＞ 木 0.6 ＞ 羊毛 0.25。
