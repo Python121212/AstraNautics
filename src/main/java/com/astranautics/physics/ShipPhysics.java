@@ -31,6 +31,25 @@ public final class ShipPhysics {
     private static final double REST_LINEAR = 0.05D;
     private static final double REST_ANGULAR = 0.1D;
 
+    /**
+     * Per-thread scratch for the solver inner loop.
+     *
+     * <p>The solver runs four iterations over up to a few dozen contacts, twice per contact
+     * (normal + friction), for every substep. Allocating a handful of vectors per call added up
+     * to megabytes of garbage per second; with this scratch the inner loop allocates nothing.
+     * The scratch is per thread so the tests can run the solver from several threads.</p>
+     */
+    private static final class Scratch {
+        /** Relative velocity of A with respect to B at the contact point. */
+        final Vector3d relative = new Vector3d();
+        /** Velocity of B alone, subtracted from {@link #relative}. */
+        final Vector3d relativeB = new Vector3d();
+        final Vector3d tangent = new Vector3d();
+        final Vector3d impulse = new Vector3d();
+    }
+
+    private static final ThreadLocal<Scratch> SCRATCH = ThreadLocal.withInitial(Scratch::new);
+
     private ShipPhysics() {
     }
 
@@ -46,7 +65,7 @@ public final class ShipPhysics {
             return;
         }
 
-        body.applyForce(new Vector3d(0.0D, -params.gravity * body.getMass(), 0.0D));
+        body.applyForce(0.0D, -params.gravity * body.getMass(), 0.0D);
         body.integrateVelocities(h, params.linearDamping, params.angularDamping);
 
         List<Contact> contacts = CollisionDetector.collect(source, body, voxelBody);
@@ -107,24 +126,27 @@ public final class ShipPhysics {
         if (contacts.isEmpty()) {
             return;
         }
+        Scratch scratch = SCRATCH.get();
 
-        for (Contact contact : contacts) {
-            contact.resetImpulses();
+        for (int i = 0, size = contacts.size(); i < size; i++) {
+            contacts.get(i).resetImpulses();
         }
 
         if (cache != null) {
-            warmStart(bodyA, bodyB, contacts, cache);
+            warmStart(bodyA, bodyB, contacts, cache, scratch);
         }
 
         for (int iteration = 0; iteration < params.iterations; iteration++) {
-            for (Contact contact : contacts) {
-                solveNormal(bodyA, bodyB, contact, h, params.restitution);
-                solveFriction(bodyA, bodyB, contact, params.friction);
+            for (int i = 0, size = contacts.size(); i < size; i++) {
+                Contact contact = contacts.get(i);
+                solveNormal(bodyA, bodyB, contact, h, params.restitution, scratch);
+                solveFriction(bodyA, bodyB, contact, params.friction, scratch);
             }
         }
 
         if (cache != null) {
-            for (Contact contact : contacts) {
+            for (int i = 0, size = contacts.size(); i < size; i++) {
+                Contact contact = contacts.get(i);
                 cache.put(ContactCache.keyOf(contact.point, contact.normal),
                         contact.normalImpulse, contact.tangentImpulse,
                         contact.tangent.x, contact.tangent.y, contact.tangent.z);
@@ -133,8 +155,9 @@ public final class ShipPhysics {
     }
 
     private static void warmStart(RigidBody bodyA, @Nullable RigidBody bodyB,
-                                  List<Contact> contacts, ContactCache cache) {
-        for (Contact contact : contacts) {
+                                  List<Contact> contacts, ContactCache cache, Scratch scratch) {
+        for (int i = 0, size = contacts.size(); i < size; i++) {
+            Contact contact = contacts.get(i);
             long key = ContactCache.keyOf(contact.point, contact.normal);
             double[] cached = cache.get(key);
             if (cached == null) {
@@ -146,7 +169,7 @@ public final class ShipPhysics {
                 continue;
             }
 
-            Vector3d impulse = new Vector3d(contact.normal).mul(normalImpulse);
+            Vector3d impulse = scratch.impulse.set(contact.normal).mul(normalImpulse);
             if (tangentImpulse != 0.0D) {
                 contact.tangent.set(cached[2], cached[3], cached[4]);
                 if (contact.tangent.lengthSquared() > RUBBER_EPSILON) {
@@ -155,9 +178,11 @@ public final class ShipPhysics {
                 }
             }
 
-            bodyA.applyImpulseAt(impulse, contact.point);
+            bodyA.applyImpulseAt(impulse.x, impulse.y, impulse.z,
+                    contact.point.x, contact.point.y, contact.point.z);
             if (bodyB != null) {
-                bodyB.applyImpulseAt(new Vector3d(impulse).negate(), contact.point);
+                bodyB.applyImpulseAt(-impulse.x, -impulse.y, -impulse.z,
+                        contact.point.x, contact.point.y, contact.point.z);
             }
             contact.normalImpulse = normalImpulse;
             contact.tangentImpulse = contact.tangentInitialised ? tangentImpulse : 0.0D;
@@ -165,8 +190,8 @@ public final class ShipPhysics {
     }
 
     private static void solveNormal(RigidBody bodyA, @Nullable RigidBody bodyB, Contact contact,
-                                    double h, double restitution) {
-        Vector3d relative = relativeVelocity(bodyA, bodyB, contact.point);
+                                    double h, double restitution, Scratch scratch) {
+        Vector3d relative = relativeVelocity(bodyA, bodyB, contact.point, scratch);
         double normalVelocity = relative.dot(contact.normal);
 
         double effectiveMass = effectiveMass(bodyA, bodyB, contact, contact.normal);
@@ -187,23 +212,27 @@ public final class ShipPhysics {
         delta = contact.normalImpulse - previous;
 
         if (delta != 0.0D) {
-            Vector3d impulse = new Vector3d(contact.normal).mul(delta);
-            bodyA.applyImpulseAt(impulse, contact.point);
+            double ix = contact.normal.x * delta;
+            double iy = contact.normal.y * delta;
+            double iz = contact.normal.z * delta;
+            bodyA.applyImpulseAt(ix, iy, iz, contact.point.x, contact.point.y, contact.point.z);
             if (bodyB != null) {
-                bodyB.applyImpulseAt(new Vector3d(impulse).negate(), contact.point);
+                bodyB.applyImpulseAt(-ix, -iy, -iz, contact.point.x, contact.point.y, contact.point.z);
             }
         }
     }
 
     private static void solveFriction(RigidBody bodyA, @Nullable RigidBody bodyB, Contact contact,
-                                      double friction) {
+                                      double friction, Scratch scratch) {
         if (friction <= 0.0D) {
             return;
         }
 
-        Vector3d relative = relativeVelocity(bodyA, bodyB, contact.point);
-        Vector3d tangential = new Vector3d(relative)
-                .sub(new Vector3d(contact.normal).mul(relative.dot(contact.normal)));
+        Vector3d relative = relativeVelocity(bodyA, bodyB, contact.point, scratch);
+        double alongNormal = relative.dot(contact.normal);
+        Vector3d tangential = scratch.tangent.set(relative)
+                .sub(contact.normal.x * alongNormal, contact.normal.y * alongNormal,
+                        contact.normal.z * alongNormal);
 
         // Freeze the friction direction on the first solver iteration: letting it
         // chase the velocity every iteration makes resting structures slide away.
@@ -232,20 +261,29 @@ public final class ShipPhysics {
         delta = contact.tangentImpulse - previous;
 
         if (delta != 0.0D) {
-            Vector3d impulse = new Vector3d(contact.tangent).mul(delta);
-            bodyA.applyImpulseAt(impulse, contact.point);
+            double ix = contact.tangent.x * delta;
+            double iy = contact.tangent.y * delta;
+            double iz = contact.tangent.z * delta;
+            bodyA.applyImpulseAt(ix, iy, iz, contact.point.x, contact.point.y, contact.point.z);
             if (bodyB != null) {
-                bodyB.applyImpulseAt(new Vector3d(impulse).negate(), contact.point);
+                bodyB.applyImpulseAt(-ix, -iy, -iz, contact.point.x, contact.point.y, contact.point.z);
             }
         }
     }
 
-    private static Vector3d relativeVelocity(RigidBody bodyA, @Nullable RigidBody bodyB, Vector3d point) {
-        Vector3d velocity = bodyA.velocityAt(point, new Vector3d());
+    /**
+     * Velocity of {@code bodyA} relative to {@code bodyB} at {@code point}, written into
+     * {@code scratch.relative}. {@code bodyB} may be null for world contacts.
+     */
+    private static Vector3d relativeVelocity(RigidBody bodyA, @Nullable RigidBody bodyB,
+                                             Vector3d point, Scratch scratch) {
+        Vector3d dest = scratch.relative;
+        bodyA.velocityAt(point.x, point.y, point.z, dest);
         if (bodyB != null) {
-            velocity.sub(bodyB.velocityAt(point, new Vector3d()));
+            bodyB.velocityAt(point.x, point.y, point.z, scratch.relativeB);
+            dest.sub(scratch.relativeB);
         }
-        return velocity;
+        return dest;
     }
 
     private static double effectiveMass(RigidBody bodyA, @Nullable RigidBody bodyB,
@@ -258,12 +296,7 @@ public final class ShipPhysics {
     }
 
     private static double angularTerm(RigidBody body, Vector3d point, Vector3d direction) {
-        Vector3d lever = new Vector3d(point).sub(body.position);
-        Vector3d leverCrossDirection = lever.cross(direction, new Vector3d());
-        Vector3d angular = new Vector3d(leverCrossDirection);
-        body.getInverseInertiaWorld().transform(angular);
-        angular.cross(lever, angular);
-        return angular.dot(direction);
+        return body.angularTerm(point.x, point.y, point.z, direction.x, direction.y, direction.z);
     }
 
     /** Small positional push so ships do not slowly sink into the ground. */

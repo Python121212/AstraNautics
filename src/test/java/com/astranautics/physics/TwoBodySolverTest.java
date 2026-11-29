@@ -45,6 +45,25 @@ class TwoBodySolverTest {
     }
 
     @Test
+    void oneIterationRemovesTheApproachSpeedAtAnOffCentreContact() {
+        RigidBody body = cube(2.0D);
+        body.position.set(0.0D, 0.5D, 0.0D);
+        body.linearVelocity.set(0.0D, -4.0D, 0.0D);
+
+        // The contact sits at a bottom corner, so the impulse both stops the body and spins
+        // it. This only balances out when the angular half of the effective mass is right.
+        Vector3d point = new Vector3d(0.5D, 0.0D, 0.5D);
+        Contact contact = new Contact().set(point, new Vector3d(0.0D, 1.0D, 0.0D), 0.0D);
+        PhysicsParams single = new PhysicsParams(32.0D, 0.0D, 0.0D, 1.0D, 1.0D, 1);
+
+        ShipPhysics.solveContacts(body, null, List.of(contact), H, single);
+
+        assertEquals(0.0D, body.velocityAt(point, new Vector3d()).y, 1.0E-9D,
+                "normal velocity left over: " + body.linearVelocity);
+        assertTrue(body.linearVelocity.y > -4.0D, "no impulse applied");
+    }
+
+    @Test
     void twoDynamicBodiesExchangeMomentum() {
         RigidBody upper = cube(1.0D);
         upper.position.set(0.0D, 1.0D, 0.0D);
