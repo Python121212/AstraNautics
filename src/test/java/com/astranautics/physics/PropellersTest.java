@@ -48,8 +48,9 @@ class PropellersTest {
         assertEquals(2.0D * Math.sqrt(2.0D), fourSails, EPSILON);
         assertEquals(4.5D * Math.sqrt(4.5D), nineSails, EPSILON);
         assertTrue(fourSails > 2.0D * twoSails, "four sails are better than two pairs");
-        // sqrt scaling: four sails is exactly twice two sails
-        assertEquals(2.0D, Propellers.airflowFactor(4) / Propellers.airflowFactor(2), EPSILON);
+        // airflow goes as sqrt(n): four sails only buy sqrt(2) times the top speed
+        assertEquals(Math.sqrt(2.0D),
+                Propellers.airflowFactor(4) / Propellers.airflowFactor(2), EPSILON);
     }
 
     @Test
