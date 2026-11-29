@@ -8,6 +8,11 @@ import org.joml.Vector3d;
  * A 6-DOF rigid body: linear + angular state, mass properties and impulses.
  *
  * <p>Units are Minecraft blocks and seconds. World up is +Y.</p>
+ *
+ * <p>Every method here is written so the hot ones - the ones the solver calls per contact per
+ * iteration - do not allocate: they do their cross products and matrix transforms on
+ * {@code double}s or into vectors owned by the body. The {@link Vector3d} overloads remain for
+ * readability at the call sites that run once per tick.</p>
  */
 public class RigidBody {
     /** World position of the centre of mass. */
@@ -27,6 +32,11 @@ public class RigidBody {
     private final Matrix3d inverseInertiaLocal = new Matrix3d();
     private final Matrix3d inverseInertiaWorld = new Matrix3d();
     private final Matrix3d rotationMatrix = new Matrix3d();
+
+    // Scratch owned by the body: reused every call so no call has to allocate.
+    private final Matrix3d scratchMatrix = new Matrix3d();
+    private final Vector3d scratchVector = new Vector3d();
+    private final Quaterniond scratchQuaternion = new Quaterniond();
 
     /** Kinematic bodies (physics switched off) are not moved by forces. */
     private boolean kinematic;
@@ -81,10 +91,10 @@ public class RigidBody {
         orientation.normalize();
         rotationMatrix.rotation(orientation);
         // I_world^-1 = R * I_local^-1 * R^T
-        Matrix3d rt = new Matrix3d(rotationMatrix).transpose();
+        scratchMatrix.set(rotationMatrix).transpose();
         inverseInertiaWorld.set(rotationMatrix)
                 .mul(inverseInertiaLocal)
-                .mul(rt);
+                .mul(scratchMatrix);
     }
 
     public void applyForce(Vector3d force) {
@@ -94,42 +104,95 @@ public class RigidBody {
         forceAccumulator.add(force);
     }
 
+    /** Force in world space, with no temporary vector. */
+    public void applyForce(double fx, double fy, double fz) {
+        if (kinematic) {
+            return;
+        }
+        forceAccumulator.add(fx, fy, fz);
+    }
+
     public void applyForceAt(Vector3d force, Vector3d worldPoint) {
         if (kinematic) {
             return;
         }
         forceAccumulator.add(force);
-        Vector3d lever = new Vector3d(worldPoint).sub(position);
-        torqueAccumulator.add(lever.cross(force, new Vector3d()));
+        double rx = worldPoint.x - position.x;
+        double ry = worldPoint.y - position.y;
+        double rz = worldPoint.z - position.z;
+        torqueAccumulator.add(ry * force.z - rz * force.y,
+                rz * force.x - rx * force.z,
+                rx * force.y - ry * force.x);
     }
 
     public void applyImpulseAt(Vector3d impulse, Vector3d worldPoint) {
+        this.applyImpulseAt(impulse.x, impulse.y, impulse.z,
+                worldPoint.x, worldPoint.y, worldPoint.z);
+    }
+
+    /** Impulse at a world point, with no temporary vectors. */
+    public void applyImpulseAt(double ix, double iy, double iz, double px, double py, double pz) {
         if (kinematic) {
             return;
         }
-        linearVelocity.add(impulse.x * inverseMass, impulse.y * inverseMass, impulse.z * inverseMass);
+        linearVelocity.add(ix * inverseMass, iy * inverseMass, iz * inverseMass);
 
-        Vector3d lever = new Vector3d(worldPoint).sub(position);
-        Vector3d angularImpulse = lever.cross(impulse, new Vector3d());
-        inverseInertiaWorld.transform(angularImpulse);
-        angularVelocity.add(angularImpulse);
+        // Angular part: dω = I⁻¹ (r × J), with r the lever from the centre of mass.
+        double rx = px - position.x;
+        double ry = py - position.y;
+        double rz = pz - position.z;
+        scratchVector.set(ry * iz - rz * iy, rz * ix - rx * iz, rx * iy - ry * ix);
+        inverseInertiaWorld.transform(scratchVector);
+        angularVelocity.add(scratchVector);
     }
 
     public void applyAngularImpulse(Vector3d angularImpulse) {
         if (kinematic) {
             return;
         }
-        Vector3d delta = new Vector3d(angularImpulse);
-        inverseInertiaWorld.transform(delta);
-        angularVelocity.add(delta);
+        scratchVector.set(angularImpulse);
+        inverseInertiaWorld.transform(scratchVector);
+        angularVelocity.add(scratchVector);
     }
 
     /** Velocity of the material point currently at {@code worldPoint}. */
     public Vector3d velocityAt(Vector3d worldPoint, Vector3d dest) {
-        Vector3d lever = new Vector3d(worldPoint).sub(position);
+        return velocityAt(worldPoint.x, worldPoint.y, worldPoint.z, dest);
+    }
+
+    /** Velocity at a world point, with no temporary vectors. */
+    public Vector3d velocityAt(double px, double py, double pz, Vector3d dest) {
+        double rx = px - position.x;
+        double ry = py - position.y;
+        double rz = pz - position.z;
         // v = omega x r + v_cm  (note the multiplication order!)
-        angularVelocity.cross(lever, dest);
+        dest.set(angularVelocity.y * rz - angularVelocity.z * ry,
+                angularVelocity.z * rx - angularVelocity.x * rz,
+                angularVelocity.x * ry - angularVelocity.y * rx);
         return dest.add(linearVelocity);
+    }
+
+    /**
+     * The angular half of the effective mass along {@code n}: {@code (r x n)ᵀ I⁻¹ (r x n)}.
+     *
+     * <p>Used as {@code 1/m_eff = invMass + angularTerm}`. Computed in doubles so a solver
+     * iteration allocates nothing.</p>
+     */
+    public double angularTerm(double px, double py, double pz, double nx, double ny, double nz) {
+        // Kinematic bodies still contribute their inertia term: getInverseMass() already
+        // reports zero for them, and dropping the angular half on top of that would change
+        // the effective mass of a ship resting against a pinned hull.
+        double rx = px - position.x;
+        double ry = py - position.y;
+        double rz = pz - position.z;
+        double cx = ry * nz - rz * ny;
+        double cy = rz * nx - rx * nz;
+        double cz = rx * ny - ry * nx;
+        Matrix3d inverse = inverseInertiaWorld;
+        double ax = inverse.m00 * cx + inverse.m10 * cy + inverse.m20 * cz;
+        double ay = inverse.m01 * cx + inverse.m11 * cy + inverse.m21 * cz;
+        double az = inverse.m02 * cx + inverse.m12 * cy + inverse.m22 * cz;
+        return ax * cx + ay * cy + az * cz;
     }
 
     public Vector3d toWorld(Vector3d localPoint, Vector3d dest) {
@@ -139,7 +202,8 @@ public class RigidBody {
 
     public Vector3d toLocal(Vector3d worldPoint, Vector3d dest) {
         dest.set(worldPoint).sub(position);
-        return dest.rotate(new Quaterniond(orientation).conjugate());
+        scratchQuaternion.set(orientation).conjugate();
+        return dest.rotate(scratchQuaternion);
     }
 
     /** Semi-implicit Euler velocity integration with damping. */
@@ -152,9 +216,9 @@ public class RigidBody {
                 forceAccumulator.y * inverseMass * h,
                 forceAccumulator.z * inverseMass * h);
 
-        Vector3d angularAcceleration = new Vector3d(torqueAccumulator);
-        inverseInertiaWorld.transform(angularAcceleration);
-        angularVelocity.add(angularAcceleration.mul(h));
+        scratchVector.set(torqueAccumulator);
+        inverseInertiaWorld.transform(scratchVector);
+        angularVelocity.add(scratchVector.mul(h));
 
         double linearFactor = Math.pow(linearDamping, h * 20.0D);
         double angularFactor = Math.pow(angularDamping, h * 20.0D);
@@ -178,13 +242,24 @@ public class RigidBody {
         if (angularVelocity.lengthSquared() < 1.0E-12D) {
             return;
         }
-        Quaterniond spin = new Quaterniond(
-                angularVelocity.x, angularVelocity.y, angularVelocity.z, 0.0D);
-        spin.mul(orientation);
-        orientation.x += 0.5D * h * spin.x;
-        orientation.y += 0.5D * h * spin.y;
-        orientation.z += 0.5D * h * spin.z;
-        orientation.w += 0.5D * h * spin.w;
+        // q' = q + 0.5 h (ω, 0) q, then renormalise.
+        double wx = angularVelocity.x;
+        double wy = angularVelocity.y;
+        double wz = angularVelocity.z;
+        double qx = orientation.x;
+        double qy = orientation.y;
+        double qz = orientation.z;
+        double qw = orientation.w;
+
+        double sx = wx * qw + wy * qz - wz * qy;
+        double sy = wy * qw + wz * qx - wx * qz;
+        double sz = wz * qw + wx * qy - wy * qx;
+        double sw = -(wx * qx + wy * qy + wz * qz);
+
+        orientation.x = qx + 0.5D * h * sx;
+        orientation.y = qy + 0.5D * h * sy;
+        orientation.z = qz + 0.5D * h * sz;
+        orientation.w = qw + 0.5D * h * sw;
         orientation.normalize();
         updateRotationMatrix();
     }
@@ -196,10 +271,10 @@ public class RigidBody {
 
     public double kineticEnergy() {
         double linear = 0.5D * mass * linearVelocity.lengthSquared();
-        Vector3d omega = new Vector3d(angularVelocity);
-        Vector3d angularMomentum = inertiaLocal.transform(omega);
+        scratchVector.set(angularVelocity);
+        inertiaLocal.transform(scratchVector);
         // approximate: use local inertia (rotation invariant enough for sleep tests)
-        double angular = 0.5D * angularMomentum.dot(angularVelocity);
+        double angular = 0.5D * scratchVector.dot(angularVelocity);
         return linear + angular;
     }
 }

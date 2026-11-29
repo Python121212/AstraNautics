@@ -2,6 +2,8 @@ package com.astranautics.physics;
 
 import org.joml.Vector3d;
 
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -14,9 +16,18 @@ import java.util.Map;
  */
 public final class ContactCache {
     private static final int MAX_ENTRIES = 4096;
+    /** Upper bound on recycled arrays; a busy ship rarely has more than a few hundred contacts. */
+    private static final int MAX_POOLED = MAX_ENTRIES;
 
+    /**
+     * The impulse record of a contact. Arrays are recycled between steps instead of being
+     * reallocated, so a settled ship with dozens of contacts produces no garbage here at all.
+     * Callers must therefore treat a {@link #get(long)} result as valid only until the next
+     * {@link #swap()}.
+     */
     private Map<Long, double[]> entries = new HashMap<>(512);
     private Map<Long, double[]> spare = new HashMap<>(512);
+    private final Deque<double[]> pool = new ArrayDeque<>(512);
 
     /** Stable, position-quantised key for a contact point + normal. */
     public static long keyOf(Vector3d point, Vector3d normal) {
@@ -46,14 +57,34 @@ public final class ContactCache {
         if (spare.size() >= MAX_ENTRIES) {
             return;
         }
-        spare.put(key, new double[]{normalImpulse, tangentImpulse, tx, ty, tz});
+        double[] record = pool.poll();
+        if (record == null) {
+            record = new double[5];
+        }
+        record[0] = normalImpulse;
+        record[1] = tangentImpulse;
+        record[2] = tx;
+        record[3] = ty;
+        record[4] = tz;
+        spare.put(key, record);
     }
 
-    /** Swaps the freshly collected entry table with the one from the previous step. */
+    /**
+     * Swaps the freshly collected entry table with the one from the previous step.
+     *
+     * <p>The outgoing table is only read by the warm start of the step that just finished, so
+     * its records can go straight back into the pool. {@link #get(long)} results stop being
+     * meaningful at this point.</p>
+     */
     public void swap() {
         Map<Long, double[]> previous = entries;
         entries = spare;
         spare = previous;
+        if (pool.size() < MAX_POOLED) {
+            for (double[] record : spare.values()) {
+                pool.add(record);
+            }
+        }
         spare.clear();
     }
 

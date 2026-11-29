@@ -685,10 +685,117 @@ v3.5.1 で「最深の接触を 1 つ選んで押し出す」方式をやめ、*
 | **接触点キーの量子化** | 位置を 1/4 ブロックに量子化してフレーム間で接触を対応付け |
 | **スリープ** | 静止した船（既定 40 tick 連続で低速）は物理計算を完全にスキップ。近接する船・エンティティ・スイッチ操作で起床 |
 | **`VoxelSpatialIndex`** | 表面ボクセルを 2 ブロック格子に索引化。船同士・エンティティ・描画の広域判定が O(n²) にならない |
-| **`CachingCollisionSource`** | 1 ステップ内のワールドブロック問い合わせをメモ化（同じセルを何十個ものボクセルが参照する） |
+| **ブロック問い合わせのメモ化** | 1 回の衝突検出のあいだ、ワールドのセル → 衝突形状を世代スタンプ付きの表にキャッシュ（同じセルを何十個ものボクセルが参照する） |
 | **表面ボクセルのみ** | 衝突判定・描画とも内部ボクセルを除外。中実な構造物でもコストは表面積に比例 |
 | **可変サブステップ** | 速度が上がったときだけサブステップを増やす（最大 16） |
 | **パラメータのスナップショット** | `PhysicsParams` を tick 開始時に 1 回だけ構築（毎ステップのコンフィグ参照を回避） |
+
+## アロケーションを削る軽量化（v3.15.0）
+
+**計算式も反復順も接触点の選び方も変えずに**、1 サブステップあたりの仕事だけを削りました。
+船の見た目・沈み方・静止の仕方・バウンド感は v3.14.0 と同一です（描画側のコードには一切触れていません）。
+
+### なぜ「数値が変わらない」と言い切れるか
+
+| 不変にしたもの | 具体的に |
+|---|---|
+| 積分の式 | 半陰的オイラー、減衰 `pow(damping, h·20)`、クォータニオンの更新式（`q' = q + ½h(ω,0)q`）は同じ |
+| ソルバの順序 | 接触リストの順、`iterations` 回の反復、各反復で「法線 → 摩擦」の順、累積インパルスのクランプ方法は同じ |
+| 接触の選別 | 表面ボクセルの走査順、3×3×3 セルの走査順、`MARGIN = 0.08` による広げ方、貫通量の大きい順に最大 48 点、は同じ |
+| 運動学的ボディの扱い | `getInverseMass()` が 0 を返しても、実効質量の**角運動の項は従来どおり寄与**します（ここを 0 にすると、連結した船に寄りかかった船の実効質量が変わって沈む速さが変わるため） |
+| 浮力・推力 | `Aerodynamics` / `Propellers` は式も呼び出し回数も変更なし |
+
+変わるのは「同じ値をどのオブジェクトに入れるか」だけです。
+
+### 1. `Obb` — SAT を `double` で直に計算
+
+```java
+// 以前: 軸ごとに Vector3d を作り、正規化して内積
+Vector3d cross = new Vector3d(a.axes[i]).cross(b.axes[j]);
+double length = cross.length();
+...
+// 以後: 9 個の double に展開した軸データを読み、その場で計算
+final double[] aAxes = a.axisData;   // x0 y0 z0 x1 y1 z1 x2 y2 z2
+```
+
+- `set()` / `setAabb()` のときに `axes[]` を `axisData[9]` へコピー（公開 API はそのまま）
+- 15 軸（面 6 + エッジ 9）の判定で確保するオブジェクトは **0 個**（以前は 1 回の判定で最大 12 個）
+- `boundsInto(double[6])` を追加。`toAabb()` は `AABB` を 1 個作るだけの薄いラッパとして残置（テスト互換）
+
+### 2. `RigidBody` — ボディが自分のスクラッチを持つ
+
+| メソッド | 以前 | 以後 |
+|---|---|---|
+| `applyImpulseAt` | `lever` / `angularImpulse` の 2 個 | `double` の直計算 + ボディ所有の `scratchVector` |
+| `velocityAt` | `lever` 1 個 | `double` の直計算（`dest` に書くだけ） |
+| `angularTerm(...)`（新規） | ソルバ側で `lever` / `cross` / `transform` / `cross` の 4 個 | `(r×n)ᵀ I⁻¹ (r×n)` を 9 個の `double` で計算 |
+| `applyForce` | 毎ステップ `new Vector3d(0, -mg, 0)` | `applyForce(fx, fy, fz)` のオーバーロード |
+| `updateRotationMatrix` | `new Matrix3d(R).transpose()` | `scratchMatrix` |
+
+`integrateOrientation` はクォータニオン積 `(ω,0)⊗q` を 4 成分の式に開いて書き下しています（`Quaterniond` の生成なし）。
+
+### 3. `ShipPhysics` — ソルバの内側で何も作らない
+
+ウォームスタート・法線・摩擦の 3 か所で使う `Vector3d` を **スレッドローカルの `Scratch`** に集約しました。
+
+```
+solveContacts
+ ├ warmStart      … scratch.impulse
+ ├ solveNormal    … scratch.relative / scratch.relativeB、n×ΔJ は double
+ └ solveFriction  … scratch.relative / scratch.relativeB / scratch.tangent
+```
+
+- `relativeVelocity` は A の速度を `scratch.relative` に書き、B の速度を `scratch.relativeB` に書いて引き算（`velocityAt` が `dest` を上書きするため）
+- インパルスの適用は `applyImpulseAt(ix, iy, iz, px, py, pz)` の `double` 版。B 側は符号反転した 3 値
+- 1 サブステップ・48 接触・反復 4 の最悪ケースで、以前は **約 2,700 個**の `Vector3d`、以後は **0 個**
+
+### 4. `CollisionDetector` — スクラッチ + 接触プール + セルのメモ化
+
+| 以前（1 回の `collect()`） | 以後 |
+|---|---|
+| `Obb` × 2、`Vector3d` × 4、`double[1]`、`ArrayList` を毎回生成 | スレッドローカルの `Scratch` を再利用（`collect()` あたりの生成は `subList` のビュー 1 個だけ） |
+| 接触ごとに `new Contact()` | `Scratch.pool` の `Contact` を使い回す（`Contact#set` がインパルスと摩擦方向のフラグを必ず初期化） |
+| `voxelObb.toAabb().inflate(MARGIN)`（`AABB` 2 個） | `boundsInto(double[6])` + `floor(bounds ± MARGIN)` |
+| セルごとに `new BlockPos(x, y, z)` | `BlockPos.MutableBlockPos` 1 個を使い回す |
+| セルごとに `source.collisionBoxesAt(...)`（同じセルを何度も読む） | 呼び出し 1 回ぶんの表にメモ化（下記） |
+| 48 点超過時 `sort` + `new ArrayList<>(subList)` | ビューをその場で `sort` し、48 点目以降を `clear()` |
+
+**セルのメモ化**は `BlockPos#asLong` をキーにした**オープンアドレッシング**の表（8192 スロット）で、
+`int` の**世代番号**で有効性を持たせます。呼び出しごとに世代を進めるだけなので、表を消すコストは 0 です。
+
+```
+1 回の collect() の中ではブロック状態は変わらない
+  → 同じセルを 2 回目以降読んだら表から返す（同一ステップ内の結果は定義上同じ）
+呼び出しが終われば世代が変わる
+  → 次のステップでは必ず読み直す（ブロックが変わっていても正しい）
+```
+
+7×7 の板（49 ボクセル）が 3×3×3 のセルを見る場合、素朴には 49 × 27 = 1323 回のワールド参照、
+実際に触れるセルは数十個なので、メモ化後はその数十回で済みます。
+
+### 5. `ContactCache` — インパルス記録の配列をプール
+
+- `put()` の `new double[5]` を、`swap()` で不要になった配列のプールから取るようにしました
+- ウォームスタートは `get()` が返す配列をそのまま読むため、ここでも確保はありません
+- `get()` の戻り値は「次の `swap()` まで」有効（同じクラス内で完結する契約として Javadoc に明記）
+
+### 6. 掃除
+
+- 使われていなかった `CachingCollisionSource` を削除しました（同じ役割が `CollisionDetector` の
+  呼び出し単位メモ化に移り、1 ステップぶんの寿命もそこで正確に管理されます）
+
+### テスト（`src/test/java/com/astranautics/physics/`）
+
+| テスト | 何を守るか |
+|---|---|
+| `CollisionDetectorTest#recycledContactsStartClean` | 使い回した `Contact` がインパルス・摩擦方向・反発フラグを必ず初期化している |
+| `CollisionDetectorTest#blockLookupsAreMemoisedWithinACall` | メモ化が効いている（1 回の呼び出しの参照回数がボクセル数 × 27 未満） |
+| `CollisionDetectorTest#memoisationDoesNotSurviveBetweenCalls` | 表が呼び出しをまたがない（床が増えたら次の呼び出しで接触が増える） |
+| `CollisionDetectorTest#keepsOnlyTheDeepestOfManyOverlaps` | 48 点超過時、深い接触だけが残る |
+| `CollisionDetectorTest#findsTheBlockUnderACube` | 接触点・法線・貫通量が手計算どおり |
+| `ObbTest#flatBoundsMatchTheAabb` / `#reusingABoxForAnAabbForgetsTheOldRotation` | フラット化した軸データが `set()` / `setAabb()` に追従する |
+| `TwoBodySolverTest#oneIterationRemovesTheApproachSpeedAtAnOffCentreContact` | 角運動を含む実効質量が正しい（1 反復で接触点の法線速度が 0 になる） |
+| 既存の `SolverSimulationTest` / `PunchImpulseTest` / `TwoBodySolverTest` | 沈まない・突き抜けない・滑らない・質量比・ウォームスタートの安定性（挙動の回帰） |
 
 ## 気球は密閉体積で浮く（v3.13.0）
 
