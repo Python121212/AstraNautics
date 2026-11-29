@@ -209,9 +209,14 @@ drag = airDrag · p · A(v方向の断面積) · v²  +  balloonDrag · p · (�
 ### 4.2 AstraNautics のパイプライン
 
 - すべて 16×16 を **Python（zlib + struct）で直接書き出す**（Pillow 不可の環境）
-  - `tools/gen_textures.py` — コードで描くテクスチャ（`physics_switch_off/on`、`sail`）
-  - それ以外（`shaft`, `cogwheel`, `flywheel`, `steam_engine`, `propeller`, `balloon`,
-    `rotator`, `anchor`, `hook`）は**画素を手で設計**して同じ書き出し関数に流す
+- **v3.14.0 で全 28 枚を `tools/gen_textures.py` からの生成に統一**した。
+  `Canvas`（`rect` / `line` / `disc` / `ring` / `bevel` / `outline` / `speckle`）と
+  素材ランプ `PALETTE` の上に、ブロックごとの関数（`shaft_side`, `cogwheel_end`, …）を置く形。
+  手描きの画素データは持たず、**意味の分かる部品（ケーシング・歯・リベット・ダイヤル）の
+  組み合わせ**として書くので、後から全ブロックの色や陰影を一括で直せる
+- すべての機械は**共通のケーシング**（暗い鉄板 +  Speckle + ベベル）に載り、動く部分だけが
+  鋼（シャフト / はずみ車 / プロペラ / アンカー / フック）、真鍮（歯車 / ロテーター）、
+  銅（蒸気エンジン）で描かれる。だから壁一面に並べても 1 台の機械に見える
 - **v3.13 でハウススタイルを明文化**（`tools/gen_textures.py` の docstring と `PALETTE`）:
   素材 1 種 = 明暗 5 階調、左上光源、1px アウトライン、アクセント色 1 つ、傷はノイズ（±4〜9）だけ
 - 失敗と分かっているやり方（再挑戦しない）:
