@@ -55,6 +55,10 @@ public class ModBlocks {
     public static final RegistryObject<Block> HOOK =
             BLOCKS.register("hook", HookBlock::new);
 
+    /** A canvas sail: bolt these onto a propeller to turn a fan into an engine. */
+    public static final RegistryObject<Block> SAIL =
+            BLOCKS.register("sail", SailBlock::new);
+
     public static void register(IEventBus eventBus) {
         BLOCKS.register(eventBus);
     }

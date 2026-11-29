@@ -5,6 +5,7 @@ import com.astranautics.block.BalloonBlock;
 import com.astranautics.block.CogwheelBlock;
 import com.astranautics.block.FlywheelBlock;
 import com.astranautics.block.PropellerBlock;
+import com.astranautics.block.SailBlock;
 import com.astranautics.block.RotatorBlock;
 import com.astranautics.block.ShaftBlock;
 import com.astranautics.block.SteamEngineBlock;
@@ -18,6 +19,7 @@ import net.minecraft.world.phys.AABB;
 import org.joml.Matrix3d;
 import org.joml.Vector3d;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -47,6 +49,10 @@ public final class ShipStructure implements VoxelBody {
     private final Vector3d balloonCentroid = new Vector3d();
     private final List<ThrustSource> thrusters;
     private final int enclosedVolume;
+    /** Air sealed inside the balloon envelopes: the hot air that actually lifts the hull. */
+    private final int balloonVolume;
+    /** How many sails each powered propeller carries, indexed like {@link #thrusters}. */
+    private final int sailTotal;
     /** Drivetrain: engines in the hull and how many flywheels slow their response. */
     private final List<BlockPos> engines;
     private final int flywheels;
@@ -68,11 +74,15 @@ public final class ShipStructure implements VoxelBody {
          * it only produces its base thrust.
          */
         public final List<BlockPos> engineCells;
+        /** Sail blocks bolted onto this propeller; thrust goes as {@code sails^1.5}. */
+        public final int sails;
 
-        public ThrustSource(Vector3d localCenter, Vector3d localDirection, List<BlockPos> engineCells) {
+        public ThrustSource(Vector3d localCenter, Vector3d localDirection, List<BlockPos> engineCells,
+                            int sails) {
             this.localCenter = localCenter;
             this.localDirection = localDirection;
             this.engineCells = engineCells;
+            this.sails = sails;
         }
     }
 
@@ -84,7 +94,8 @@ public final class ShipStructure implements VoxelBody {
                           Vector3d centerOfMass, Matrix3d inertiaLocal, AABB localBounds,
                           Set<BlockPos> surfaceVoxels, Map<BlockPos, AABB> collisionBoxes,
                           int balloonCount, Vector3d balloonCentroid, List<ThrustSource> thrusters,
-                          int enclosedVolume, List<BlockPos> engines, int flywheels,
+                          int enclosedVolume, int balloonVolume, int sailTotal,
+                          List<BlockPos> engines, int flywheels,
                           List<RotatorSource> rotators, Map<BlockPos, Integer> redstone,
                           List<BlockPos> anchors) {
         this.voxels = Collections.unmodifiableMap(voxels);
@@ -98,6 +109,8 @@ public final class ShipStructure implements VoxelBody {
         this.balloonCentroid.set(balloonCentroid);
         this.thrusters = Collections.unmodifiableList(thrusters);
         this.enclosedVolume = enclosedVolume;
+        this.balloonVolume = balloonVolume;
+        this.sailTotal = sailTotal;
         this.engines = Collections.unmodifiableList(engines);
         this.flywheels = flywheels;
         this.rotators = Collections.unmodifiableList(rotators);
@@ -202,7 +215,9 @@ public final class ShipStructure implements VoxelBody {
         Map<BlockPos, AABB> collisionBoxes = new LinkedHashMap<>();
         int balloonCount = 0;
         Vector3d balloonSum = new Vector3d();
+        Set<BlockPos> balloons = new LinkedHashSet<>();
         List<ThrustSource> thrusters = new ArrayList<>();
+        int sailTotal = 0;
         for (Map.Entry<BlockPos, BlockState> entry : voxels.entrySet()) {
             BlockPos pos = entry.getKey();
             BlockState state = entry.getValue();
@@ -214,12 +229,15 @@ public final class ShipStructure implements VoxelBody {
             if (state.getBlock() instanceof BalloonBlock) {
                 balloonCount++;
                 balloonSum.add(lx, ly, lz);
+                balloons.add(pos);
             } else if (state.getBlock() instanceof PropellerBlock
                     && state.getValue(PropellerBlock.POWERED)) {
                 Direction facing = state.getValue(PropellerBlock.FACING);
+                int sails = countSails(pos, voxels);
+                sailTotal += sails;
                 thrusters.add(new ThrustSource(new Vector3d(lx, ly, lz),
                         new Vector3d(facing.getStepX(), 0.0D, facing.getStepZ()),
-                        drivetrain.propellerEngines().getOrDefault(pos, List.of())));
+                        drivetrain.propellerEngines().getOrDefault(pos, List.of()), sails));
             }
         }
         Vector3d balloonCentroid = balloonCount == 0 ? new Vector3d()
@@ -227,8 +245,47 @@ public final class ShipStructure implements VoxelBody {
 
         return new ShipStructure(new LinkedHashMap<>(voxels), totalMass, com, inertia, bounds, surface,
                 collisionBoxes, balloonCount, balloonCentroid, thrusters,
-                HullVolume.enclosedCells(voxels.keySet()), drivetrain.engines(), drivetrain.flywheels(),
+                HullVolume.enclosedCells(voxels.keySet()),
+                HullVolume.enclosedAirCells(voxels.keySet(), balloons), sailTotal,
+                drivetrain.engines(), drivetrain.flywheels(),
                 rotators, redstone, anchors);
+    }
+
+    /**
+     * Sails reachable from a propeller, walking through sail blocks only.
+     *
+     * <p>They have to touch the propeller and each other to count, so a sail floating two
+     * blocks away does nothing, and neither does one hanging off another sail's far side.</p>
+     */
+    private static int countSails(BlockPos propeller, Map<BlockPos, BlockState> voxels) {
+        Set<BlockPos> seen = new LinkedHashSet<>();
+        ArrayDeque<BlockPos> queue = new ArrayDeque<>();
+        queue.add(propeller);
+        while (!queue.isEmpty() && seen.size() < Propellers.MAX_SAILS) {
+            BlockPos current = queue.poll();
+            int depth = distance(propeller, current);
+            if (depth >= Propellers.SAIL_REACH) {
+                continue;
+            }
+            for (Direction direction : Direction.values()) {
+                BlockPos next = current.relative(direction);
+                if (seen.contains(next)) {
+                    continue;
+                }
+                BlockState state = voxels.get(next);
+                if (state == null || !(state.getBlock() instanceof SailBlock)) {
+                    continue;
+                }
+                if (seen.add(next)) {
+                    queue.add(next);
+                }
+            }
+        }
+        return seen.size();
+    }
+
+    private static int distance(BlockPos a, BlockPos b) {
+        return Math.abs(a.getX() - b.getX()) + Math.abs(a.getY() - b.getY()) + Math.abs(a.getZ() - b.getZ());
     }
 
     /** Which part of the on-hull redstone this state is. */
@@ -304,6 +361,16 @@ public final class ShipStructure implements VoxelBody {
     /** Number of balloon blocks in the hull. */
     public int balloonCount() {
         return this.balloonCount;
+    }
+
+    /** Cubic metres of air sealed inside the envelopes: what actually lifts a balloon. */
+    public int balloonVolume() {
+        return this.balloonVolume;
+    }
+
+    /** Sails across every powered propeller, for the status readout. */
+    public int sailTotal() {
+        return this.sailTotal;
     }
 
     /** Local (centre of mass relative) centroid of the balloons, where their lift acts. */

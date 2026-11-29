@@ -46,6 +46,9 @@ public class ModItems {
     public static final RegistryObject<Item> HOOK = ITEMS.register("hook",
             () -> new BlockItem(ModBlocks.HOOK.get(), new Item.Properties()));
 
+    public static final RegistryObject<Item> SAIL = ITEMS.register("sail",
+            () -> new BlockItem(ModBlocks.SAIL.get(), new Item.Properties()));
+
     public static void register(IEventBus eventBus) {
         ITEMS.register(eventBus);
     }

@@ -82,7 +82,8 @@ public final class BlockMasses {
      * materials.</p>
      */
     static double densityOfName(String path, float hardness) {
-        if (path.endsWith("_wool")) {
+        if (path.endsWith("_wool") || path.equals("sail") || path.equals("balloon")) {
+            // This mod's envelope and sail canvas: cloth, not wool blocks, but just as light.
             return 0.25D;
         }
         if (path.equals("torch") || path.equals("wall_torch") || path.equals("soul_torch")

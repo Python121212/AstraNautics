@@ -1,0 +1,295 @@
+# Create: Aeronautics 再レビュー（v3.13.0）
+
+Create: Aeronautics（とその土台 Sable / Create Simulated / Create Offroad）を**一次情報から読み直し**、
+この MOD（AstraNautics）の**ブロック仕様・計算式・テクスチャ制作・操作方法**と突き合わせた記録です。
+
+参照した資料:
+
+- Create Aeronautics Wiki（Miraheze）の各ブロックページ — Propeller bearing / Symmetric Sail /
+  Hot Air Burner / Hot Air Envelope / Steam Vent / Levitite / Gyroscopic propeller bearing /
+  Torsion Spring / Contraption Diagram
+- Sable（CurseForge / Modrinth）と Create Aeronautics の解説記事（質量表・単位 kpg / pN）
+- 派生 MOD（Aeronautics Entity Damage、SableImpact、Sable: Destructive、Create Propulsion）が
+  公開している**式**は、本家の内部値の裏付けとして使いました
+
+「本家の数字」と「この MOD の数字」を並べ、**合っているもの / あえて変えているもの / 足りないもの**を
+はっきりさせるのが目的です。
+
+---
+
+## 1. 全体構造
+
+| | Create: Aeronautics | AstraNautics |
+| --- | --- | --- |
+| 版 / 前提 | NeoForge 1.21.1、Create + **Sable** 必須 | Forge 1.20.1、**追加依存なし** |
+| 物理 | Sable（Rust の **Rapier** エンジンを JNI 越しに） | `physics/` 以下に**自作**の剛体ソルバ（`RigidBody` / `ShipPhysics` / 接触点キャッシュ / 可変サブステップ） |
+| 構造物の持ち方 | **sub-level**（ブロック・block entity・エンティティごと別空間で生かしたまま動かす） | **ボクセル構造体**（`ShipStructure`）を 1 体の剛体として保持。block entity は NBT ミラー |
+| 組み立て | スーパーグルー / ハニーグルー → **物理アセンブラのレバー** | **物理トグルスイッチ**を右クリック（グルー不要）。スイッチに連結した塊が組み上がる |
+| 解除 | 任意のアセンブラで解除 | 船体のスイッチを右クリック（船体に置いたスイッチも可） |
+| 単位 | 質量 **kpg**、力 **pN** | 質量 = 相対密度 × `massScale`、力 = 質量 × ブロック/秒² |
+
+> Sable の sub-level 方式は「動いている船の上でチェストを開き、レッドストーンが動き、別の船が載る」
+> ことを可能にします。こちらは同じ体験を**ブロックをワールドから抜いて自前で保持する**方向で解いています
+> （代償として、船の上のバニラのレッドストーンや block entity の tick は自前で面倒を見る必要がある）。
+
+---
+
+## 2. ブロック仕様の対応表
+
+### 2.1 飛行（Aeronautics 本体）
+
+| Create: Aeronautics | 本家の仕様 | AstraNautics | 状態 |
+| --- | --- | --- | --- |
+| **Propeller bearing** | 回転力を背面から受けてプロペラを回す。推力は帆の枚数と回転数に比例。**右クリックで推力方向を設定**、回転頭を右クリックで組み立て/解除。**トルクを生まない**例外あり | `propeller` + `shaft` / `cogwheel` / `flywheel` / `steam_engine` の回転網。船上で右クリック ON/OFF、`FACING` が推力方向 | 実装済み（v3.13 で**帆**を追加） |
+| **帆（windmill sail / symmetric sail）** | 2 枚以上でプロペラ成立。推力 ∝ 帆^1.5、最高速 ∝ √帆。対称帆は迎角でのみ揚力を生む（＝図では "Drag"） | `sail`（帆布）。プロペラに触れて連なる帆を数え、**推力 n^1.5 / 最高速 √n** | **v3.13 で実装**（下記 3.2） |
+| **Andesite / Smart propeller** | 見た目違い・制御付きのプロペラ | — | 未実装（優先度 B） |
+| **Hot Air Burner** | レッドストーンで熱気を供給。**設定パネルで 5〜500 m³**、信号強度で線形にスケール。燃料不要。複数台で同じ袋を共同充填 | `balloon` + 圧力式の浮力（燃料式ではない） | **v3.13 で体積モデルへ**（下記 3.3） |
+| **Steam Vent** | ボイラーの蒸気で熱気を供給。**50〜5000 m³**、ボイラー 1 段で 625 m³ 相当。重い（最低 7 kpg） | — | 未実装（優先度 B。`steam_engine` の燃料系と接続する余地あり） |
+| **Hot Air Envelope（16 色）** | 染料で染色（同色なら周囲へ波及）。**密閉された内部空気だけが浮く**、上から充填、穴があればそこまで。**上に乗ると跳ねて落下ダメージ無効**（スニーク中は無効）。シャフトを包んで気密化 | `balloon`（単色）。v3.13 から**密閉体積**で浮く | 体積モデル実装。**染色・跳ね返り・シャフト気密化は未実装** |
+| **Levitite / Pearlescent Levitite** | **反重力 10 kpg** + 低速域だけの特殊 Drag。作成は加熱攪拌 → 火で硬化（ソウルファイアで Pearlescent） | — | 未実装（優先度 A。実装は簡単で見栄えがする） |
+| **Gyroscopic propeller bearing** | プロペラを**最大 12° 傾けて**上向きに補正し、復元トルクを生む。**256 RPM で 0.05 rad/tick**（低回転ほど速い）。レッドストーンで固定 | — | 未実装（優先度 A。姿勢安定の要） |
+
+### 2.2 構造・操作（Simulated 本体）
+
+| Create: Simulated | 本家の仕様 | AstraNautics | 状態 |
+| --- | --- | --- | --- |
+| Physics Assembler | グルーで選んだ塊を構造化。レバーを引く。解体はどのアセンブラでも可 | **物理トグルスイッチ**（v3.2 でアセンブラを削除し一本化） | 実装済み（意図的に別方式） |
+| Swivel Bearing | 任意軸の首振り（回転ヘッドに付けた構造物を回す） | `yaw_rotator` / `pitch_rotator`（15° 刻みダイヤル、レッドストーンで駆動） | 実装済み（別方式） |
+| Rope Winch / Rope Connector | ロープで離れた構造物を繋ぎ、巻き上げる | `hook`（物理化した船体を吊って持ち運ぶ、v3.12） | **簡易版**。ロープの描画・長さ制限・2 点間の拘束は未実装 |
+| Iron Handle | 構造物を手で押す・引く。**ルーウィンチの「動かす」手段** | 左クリックの撃力（叩くと動く/転がる） | 実装済み（別方式） |
+| Directional Gearshift / Analog Transmission | レッドストーンで回転の伝達・遮断・反転、アナログ変速 | `RotationalNetwork`（`GEAR` のみ軸を曲げられる、ON/OFF はレバー） | 部分実装。**変速・反転は未実装** |
+| Torsion Spring | 回転を**指定角度で止める**。無入力で 0° に戻る。レッドストーンで戻りを止める。コンパレータで角度を読める | `yaw_rotator` / `pitch_rotator`（絶対角へ回る） | 近似。**トルク制限・バネ戻り・コンパレータ出力は未実装** |
+| Portable Engine | 燃料で回転を出す（色違い多数） | `steam_engine`（燃料 + スロットル 0–4、coal/charcoal/…） | 実装済み |
+| Steering Wheel / Throttle Lever | 操縦入力（回転数・推力） | — | 未実装（優先度 A。**翼とセットで**） |
+| Physics sensors（Laser / Velocity / Altitude / Gimbal / Optical） | レッドストーンに計測値を出す。※**レッドストーンで船を操作する**ための入力系 | 船上レッドストーン（v3.11）+ レバー + ロテーター | **計測系が無い**（優先度 A。船内自動化の鍵） |
+| Contraption Diagram | **力の可視化**（重力・抗力・浮力・推力・揚力・磁力）、総質量・重心、視点回転 | 素手右クリックで質量/浮力/推力/体積/帆数をチャットに表示（v3.13） | **簡易版**。矢印の 3D 可視化は未実装（優先度 A） |
+| Redstone Magnet / Auger / Nameplate / Plunger Launcher / Docking Connector | 磁力・搬送・名板・発射・ドッキング | — | 未実装（優先度 B/C） |
+
+### 2.3 陸上（Offroad）
+
+| Create: Offroad | AstraNautics |
+| --- | --- |
+| Wheel Mount / Tires / Borehead Bearing / Rockcutting Wheel | 未実装。地面上の船は摩擦で転がるだけ（タイヤ・サスペンションなし） |
+
+---
+
+## 3. 計算式
+
+### 3.1 気圧
+
+本家:
+
+```
+bar(y) = e^(-0.004 (y - 63))
+```
+
+本 MOD（`Aerodynamics.airPressure`）:
+
+```
+p(y) = clamp(e^(-falloff (y - 63)), 0, 4),  falloff = 0.004（[aerodynamics] pressureFalloff）
+```
+
+同じ式・同じ基準高さ 63。**上に余裕を持たせている**（海面下で厚くなる分と、`falloff=0` の設定）。
+揚力・推力・抗力すべてに掛かるので、「浮力 = 重量」になる高度で自然に止まる = 天井。
+
+### 3.2 プロペラ推力
+
+本家:
+
+```
+F      = v · C_T · n^1.5 · (1 − V/airflow) · bar
+airflow = √n · v · C_A
+C_T = 0.2（config）      C_A = 0.05（config）      n = 帆の枚数
+V   = 船の速度の、プロペラ法線方向成分
+```
+
+読み解き:
+
+- 推力は**回転数 v に比例**（止まっていれば 0）
+- **帆を増やすと推力は n^1.5、最高速は √n** で伸びる → 「帆を増やす = 重い物を持ち上げる」方向に効く
+- `1 − V/airflow` が 0 になる速度が実質の最高速。`airflow ∝ v` なので、**回転数を上げると最高速も上がる**
+
+本 MOD（v3.13、`Aerodynamics.applyThrust`）:
+
+```
+thrust  = propellerThrust · p · n'^1.5/2^1.5 · power · (1 − V/airflow)
+airflow = propellerAirflow · √(n'/2) · power
+n'      = max(1, sails)（0〜16 に clamp）
+power   = 1 + engineThrustBoost · min(1, rpm/rpmMax)      （蒸気エンジンの回転数）
+propellerThrust = 80, propellerAirflow = 24, engineThrustBoost = 2（最大 3 倍）
+```
+
+本家との**意図的な違い**:
+
+1. **帆 0 枚でも止まらない**。本家は回転が無ければ推力 0 ですが、こちらは「右クリックで ON」の
+   プロペラ単体でも飛ぶ設計なので、帆 0〜1 枚を **0.35 倍の「ファン」**として残しています
+   （既存の建築を壊さないため）。2 枚で 1.0 = 定格。
+2. `power` が推力と**最高速の両方**に掛かる（本家の v と同じ役割）。エンジンを積むほど速く・強く。
+3. 推力の作用点は既定で**重心**（本家の「プロペラはトルクを生まない」例外に相当）。
+   `propellerTorque = true` で船上の位置に作用させ、モーターボートのように旋回させられます。
+
+### 3.3 気球（熱気）の浮力
+
+本家:
+
+- 浮力は**熱気の体積**に比例し、気圧に比例する
+- 熱気は**気密な袋**（envelope ブロック）に囲まれた空気だけ。**袋自体は熱気を含まない**
+- バーナーは `設定最大体積 × 信号強度/15` まで充填（5〜500 m³）。上から充填され、途中に穴があればそこで止まる
+- 袋に穴（envelope の欠け）があれば**空気が漏れて浮かない**
+
+本 MOD（v3.13 で体積モデルに変更、`Aerodynamics.liftUnits` + `HullVolume.enclosedAirCells`）:
+
+```
+liftUnits = 閉じた熱気体積 [m³] · balloonLiftPerVolume      （既定 2.0）
+lift      = liftUnits · g · p(y)
+```
+
+- 「balloon ブロック（＝envelope）**だけ**を壁とみなす洪水探索」で内部空気を数える。
+  **1 マスでも穴があれば 0**（本家と同じ）。袋の中に置いたブロックは空気として数えない
+- 5×5×5 の袋 = 内部 27 m³ → 海面で **54 質量単位**。袋自身（98 個 × 0.25 ≈ 24.5）を引いても
+  なお 29.5 を吊れる計算。**大きく作るほど有利**（体積 ∝ 辺³、表面積 ≒ 重さ ∝ 辺²）
+- 旧来の「1 ブロック = 1.5」も `balloonAirtight = false` で選べます（既存ワールド向けの逃げ道）
+- 熱気を「上から充填する」過程・バーナーの信号強度・染色・跳ね返りは未実装（3.4 参照）
+
+### 3.4 抗力・水面
+
+本家: 抗力は速度²、気球（envelope）は嵩張るので 1 個あたり `0.33 · p · v` の線形抵抗も加算。
+
+本 MOD（`Aerodynamics.applyAirDrag`）:
+
+```
+drag = airDrag · p · A(v方向の断面積) · v²  +  balloonDrag · p · (気球ブロック数) · v
+Δv   = min(0.8, drag · tick / mass)                 ← 速度に直接掛ける（サブステップ非依存）
+```
+
+- 断面積 `A` は船体の AABB を進行方向へ射影（`crossSection`）
+- 水面は**排水体積**（沈んだボクセル + 密閉空気 × 浸水率）× `waterDensity` で浮かせ、浸水率に比例した減衰
+- 本家の「Levitite の低速域だけの Drag」に相当する特殊抵抗は未実装
+
+### 3.5 質量
+
+| グループ | Sable（本家, kpg） | AstraNautics（相対密度, ×0.55） |
+| --- | --- | --- |
+| 超軽量（羊毛・葉・フェンス・ドア・トラップドア） | **0.25** | 羊毛 0.25 / 葉・草花 0.15 |
+| 軽量（板材・原木・階段・チェスト） | **0.5** | 板材 0.6 / 原木 0.7 / 階段 0.45 |
+| 標準（その他の固体） | **1** | 土砂 1.4 / ガラス 0.8 |
+| 重量（石・丸石・玄武岩・黒曜石） | **2** | 石系 2.2（黒曜石は 9） |
+| 超重量（鉄ブロック・金床などの貯蔵ブロック） | **4** | 鉄 7 / 銅・ダイヤ 6.5 / ネザライト 9 / 金 12 |
+
+- **方向性は一致**（貯蔵ブロックは普通の 4 倍前後、石は普通の 2 倍）。こちらは材質を細かく見る分だけ粒度が高い
+- 質量は `physics.massScale`（既定 0.55）で**比率を保ったまま**一括変更できます
+- 単位は本家の kpg / pN ではなく、こちらは「1 ブロックあたりの相対密度」。表示もそのまま
+
+### 3.6 ジャイロ（未実装・仕様のメモ）
+
+```
+最大傾斜 12°, 256 RPM で 0.05 rad/tick ≈ 2.9°/tick（低回転ほど速い）
+レッドストーンで固定（＝傾けない）+ 通常のプロペラとして動作
+```
+
+実装するなら: 上向きのプロペラについて、機体の上方向とワールド上方向の差分だけ推力を傾け、
+`applyImpulseAt` を**重心より上/下**に与える（＝復元トルク）。傾斜量に上限 12°、補間速度は RPM の関数。
+
+---
+
+## 4. テクスチャ制作
+
+### 4.1 本家（Create 系）の慣習
+
+- **16×16 PNG**、ブロック 1 種 = 1 ファイル。`blockstates` + `models/block` で面を振り分け、
+  ケーシング系は「側面 = ケーシング、上下面 = 機構」の 2〜3 枚で表現
+- **パレットは 5〜7 階調**。同系色の明暗だけで立体を作り、色数を増やさない
+- **光源は左上**。上面が最も明るく、側面は上端 1px が明るく下端 1px が暗い
+- **1px の暗いアウトライン**で、背景に紛れてもブロックとして読める
+- ワーキングパーツにだけ**アクセント色**（銅・真鍮・発光色）。動く場所がひと目で分かる
+- 状態違いは**別テクスチャ + blockstate のバリアント**（例: `*_on`、`*_lit`、`*_linked`）
+- アニメーションは `.png.mcmeta`（縦長フレーム）。エミッシブや CTM は使わない
+- 色違い（sail / envelope の 16 色）は**染料で切り替わる別ブロック**（item color ではなくブロック差し替え）
+
+### 4.2 AstraNautics のパイプライン
+
+- すべて 16×16 を **Python（zlib + struct）で直接書き出す**（Pillow 不可の環境）
+  - `tools/gen_textures.py` — コードで描くテクスチャ（`physics_switch_off/on`、`sail`）
+  - それ以外（`shaft`, `cogwheel`, `flywheel`, `steam_engine`, `propeller`, `balloon`,
+    `rotator`, `anchor`, `hook`）は**画素を手で設計**して同じ書き出し関数に流す
+- **v3.13 でハウススタイルを明文化**（`tools/gen_textures.py` の docstring と `PALETTE`）:
+  素材 1 種 = 明暗 5 階調、左上光源、1px アウトライン、アクセント色 1 つ、傷はノイズ（±4〜9）だけ
+- 失敗と分かっているやり方（再挑戦しない）:
+  - **距離場だけで形を作る**（葉・羽根が蝶ネクタイになる）
+  - 数式の縞だけで木目・布目を出す（板・布に見えない）
+  - 1 枚に情報を詰め込む（16px では潰れる）
+- 有効だったやり方:
+  - **文字グリッドで形を手書き**し、輪郭・ハイライトを自動で付ける（`hook` のフック、`hook_top` のリング + リベット）
+  - 布は「2 色の横糸 + 縦の縫い目 1px + 上下の縁」だけ。情報を足すほど布に見えなくなる
+  - 金属は「外周ベベル + 4 隅リベット + 中央の機構」で 3 種を使い分ける
+
+### 4.3 新ブロックを足すときの手順（チェックリスト）
+
+1. `block/<Name>.java` — プロパティ（`MapColor` / `SoundType` / `lightLevel` / `noOcclusion`）
+2. `ModBlocks` / `ModItems` / `ModCreativeTabs` / `PonderRegistry` に登録
+3. `blockstates/<name>.json`（状態ごとのバリアント）、`models/block/<name>.json`、`models/item/<name>.json`
+4. `loot_tables/blocks/<name>.json`、`recipes/<name>.json`、必要なら `mineable/*` タグ
+5. `textures/block/<name>.png`（+ 状態違い・`.mcmeta`）
+6. `lang/en_us.json` / `ja_jp.json`（`block.*`、`message.*`、`ponder.*.<item>.title.N` / `.body.N`）
+7. `BlockMasses` に材質ルール（名前 or タグ）。無くても硬度フォールバックで重さは付く
+8. `docs/PHYSICS.md` と README に仕様、必要なら JUnit（純粋関数に切り出してから）
+
+---
+
+## 5. 操作方法
+
+| 操作 | 本家 | AstraNautics |
+| --- | --- | --- |
+| 組み立て | グルー → アセンブラのレバー | スイッチを右クリック |
+| 解体 | アセンブラ | 船体のスイッチを右クリック |
+| 物を動かす | アイアンハンドルを持って右クリック / ルーウィンチ | 短い左クリック（撃力）、`hook` で吊る |
+| ブロック破壊 | バニラ準拠（レンチで瞬間回収も） | バニラ準拠の左長押し（クリエイティブは一瞬）。**レンチ回収は無い** |
+| 増築 | グルーで接着 | ブロックを持って右クリック |
+| プロペラ | 背面に回転入力、頭を右クリックで組み立て。**側面右クリックで方向設定** | 船上で右クリック ON/OFF、設置時の向きが推力方向、`sail` で強化 |
+| 数値の確認 | エンジニアゴーグル / Contraption Diagram | 素手右クリック（質量・速度・浮力・推力・体積・帆）、`/astranautics diag` |
+| 設定 | ブロック側面のパネルを長押し | ロテーターのダイヤル画面、コンフィグ |
+| 色 | 染料（同色なら周囲へ波及） | 未対応 |
+
+**足りない操作系**: レンチ相当（瞬間回収）、ゴーグル相当（注視で数値）、染色、船内センサー →
+レッドストーン、操縦輪 / スロットル。
+
+---
+
+## 6. 差分とロードマップ
+
+### S（次の 1〜2 版でやる）
+
+1. **翼と迎角**（本家の Symmetric Sail 相当）: 迎角で揚力、失速角で失速。操縦輪・スロットルとセット
+2. **ジャイロ式安定**（Gyroscopic propeller bearing 相当、3.6 の式）
+3. **力の可視化**（Contraption Diagram 相当）: 矢印 + 総質量 + 重心。データは `Aerodynamics.summarise` で揃いつつある
+4. **船内センサー**（速度・高度・傾斜 → 船上レッドストーン）: v3.11 の `HullRedstone` に**出力**を足すだけ
+
+### A
+
+5. **気球の充填過程**（バーナー / 信号強度 / 上から充填）
+6. **Levitite**（反重力 10 kpg）
+7. **染色**（sail / balloon の 16 色）
+8. **レンチ相当**（スニーク + 右クリックでブロック化して回収）
+
+### B
+
+9. Steam Vent（ボイラー連携）、Portable Engine の色違い、Torsion Spring の角度制限とコンパレータ出力、
+   アナログ変速・反転、ロープ（`hook` の本格版：2 点拘束・描画）、衝突ダメージ
+   （`damage = 係数 × (質量/1000) × (速度/10)^2` の形が公開されている）
+
+### C（やらない / 別 MOD の領分）
+
+10. タイヤ・サスペンション（Offroad 相当）、搬送系（Auger）、名板、ドッキング
+
+---
+
+## 7. v3.13.0 で実際に変えたこと
+
+| 変更 | 内容 | 検証 |
+| --- | --- | --- |
+| 気球 = 密閉体積 | `HullVolume.enclosedAirCells`（envelope だけを壁とする洪水探索）。浮力 = 体積 × `balloonLiftPerVolume` × 気圧。`balloonAirtight=false` で旧方式 | `HullVolumeTest` に 6 ケース追加（密閉 / 穴 / 木の外殻 / 内部ブロック / 中実 / 殻なし） |
+| 帆（`astranautics:sail`） | プロペラに触れて連なる帆を 4 ブロックまで数え、推力 `n^1.5/2^1.5`、最高速 `√(n/2)` | `PropellersTest`（2 枚 = 1.0、0 枚 = 0.35、4 枚 = 2√2、上限 16） |
+| 推力の最高速 | `airflow` にエンジン回転数 `power` を掛け、回転数を上げると最高速も上がる（本家の `airflow ∝ v`） | 既存 `AerodynamicsTest`（`thrustFactor` の純粋関数）は不変 |
+| 状態表示 | 素手右クリックで「重量 / 浮力 / 推力 / 気球 m³ / 帆の枚数」と、**気球が密閉されていない**警告 | — |
+| テクスチャ | `sail.png`（帆布）を追加、`tools/gen_textures.py` に **PALETTE とハウススタイル**を明文化 | 目視 |
+| 質量 | 帆布・気球を布（0.25）として扱う | `BlockMassesTest`（既存の比の性質は不変） |

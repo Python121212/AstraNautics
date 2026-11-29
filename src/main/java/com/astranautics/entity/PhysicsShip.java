@@ -996,6 +996,26 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
                 String.format("%.1f", this.body.getMass()),
                 String.format("%.2f", this.body.linearVelocity.length()))
                 .withStyle(ChatFormatting.GOLD), false);
+
+        // The numbers behind the physics, in the same spirit as a contraption diagram: what the
+        // hull weighs, what holds it up, what pushes it, and how much air is inside the balloon.
+        Aerodynamics.Summary summary = Aerodynamics.summarise(this.body, this.structure, this.rpmSource);
+        player.displayClientMessage(Component.translatable("message.astranautics.ship.forces",
+                String.format("%.1f", summary.weight()),
+                String.format("%.1f", summary.lift()),
+                String.format("%.1f", summary.thrust()),
+                this.structure.balloonVolume(),
+                this.structure.sailTotal())
+                .withStyle(ChatFormatting.AQUA), false);
+
+        if (AstraConfig.BALLOON_AIRTIGHT.get() && this.structure.balloonCount() > 0
+                && this.structure.balloonVolume() == 0) {
+            // Balloons that do not close are just cloth: say so rather than leaving the player
+            // wondering why the ship will not rise.
+            player.displayClientMessage(
+                    Component.translatable("message.astranautics.ship.balloon_leaking")
+                            .withStyle(ChatFormatting.RED), false);
+        }
     }
 
     /** Runtime state of one engine on the hull. */

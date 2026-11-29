@@ -87,5 +87,12 @@
   "ponder.astranautics.hook.title.0": "Carrying a hull",
   "ponder.astranautics.hook.body.0": "Bolt one on a physical hull and right-click: you lift it and carry it with you. Right-click again, sneak, or walk away to put it down.",
   "ponder.astranautics.hook.title.1": "About weight",
-  "ponder.astranautics.hook.body.1": "Every block has its own mass (iron is heavy, wool is almost nothing). A hull above the limit (60 by default) cannot be lifted, and a heavy one follows more slowly."
+  "ponder.astranautics.hook.body.1": "Every block has its own mass (iron is heavy, wool is almost nothing). A hull above the limit (60 by default) cannot be lifted, and a heavy one follows more slowly.",
+  "block.astranautics.sail": "Sail Canvas",
+  "message.astranautics.ship.forces": "Weight %s / Lift %s / Thrust %s - balloon %s m3, %s sails",
+  "message.astranautics.ship.balloon_leaking": "The balloon is not sealed (lift is 0): close the envelope completely",
+  "ponder.astranautics.sail.title.0": "Propeller blades",
+  "ponder.astranautics.sail.body.0": "Place these touching a spinning propeller and they count as its sails. Thrust grows with the count to the power 1.5, top speed with the power 0.5.",
+  "ponder.astranautics.sail.title.1": "Two is a full propeller",
+  "ponder.astranautics.sail.body.1": "2 sails give the rated thrust (1.0); 0-1 still blow air at 0.35. 4 sails give 2.8, 9 give 9.5. Heavier hulls need more sails, up to 16."
 }

@@ -36,6 +36,8 @@ public final class AstraConfig {
     // Aerodynamics (lift, thrust, buoyancy, drag)
     public static final ForgeConfigSpec.BooleanValue ENABLE_AERODYNAMICS;
     public static final ForgeConfigSpec.DoubleValue BALLOON_LIFT;
+    public static final ForgeConfigSpec.BooleanValue BALLOON_AIRTIGHT;
+    public static final ForgeConfigSpec.DoubleValue BALLOON_LIFT_PER_VOLUME;
     public static final ForgeConfigSpec.DoubleValue PROPELLER_THRUST;
     public static final ForgeConfigSpec.DoubleValue AIR_DRAG;
     public static final ForgeConfigSpec.DoubleValue AIR_PRESSURE_FALLOFF;
@@ -127,10 +129,21 @@ public final class AstraConfig {
         ENABLE_AERODYNAMICS = builder
                 .comment("Master switch for lift, thrust, buoyancy and drag.")
                 .define("enabled", true);
+        BALLOON_AIRTIGHT = builder
+                .comment("Balloons are shells, like Create: Aeronautics: what lifts is the air",
+                        "sealed inside them, so the envelope has to close. A balloon with a hole",
+                        "in it lifts nothing. Set this to false to go back to the old",
+                        "one-block-one-lift model (balloonLift).")
+                .define("balloonAirtight", true);
         BALLOON_LIFT = builder
-                .comment("Mass units one balloon block holds up. A balloon itself weighs ~0.5,",
-                        "so 1.5 lifts about one extra block of wood per balloon.")
+                .comment("Legacy: mass units one balloon BLOCK holds up, used only when",
+                        "balloonAirtight is false.")
                 .defineInRange("balloonLift", 1.5D, 0.0D, 100.0D);
+        BALLOON_LIFT_PER_VOLUME = builder
+                .comment("Mass units one cubic metre of sealed hot air holds up at sea level.",
+                        "A 5x5x5 envelope holds 27 m3, which lifts 54 mass units - about 45",
+                        "planks, or 44 blocks of stone once the shell's own weight is paid.")
+                .defineInRange("balloonLiftPerVolume", 2.0D, 0.0D, 100.0D);
         PROPELLER_THRUST = builder
                 .comment("Push of one powered propeller, in mass units * blocks/second^2.",
                         "Two propellers at 80 accelerate a 30 unit hull at roughly 5 blocks/s^2.")
