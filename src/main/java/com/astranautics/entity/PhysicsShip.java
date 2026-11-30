@@ -1897,7 +1897,7 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         Vector3d linear = new Vector3d(this.body.linearVelocity);
         Vector3d angular = new Vector3d(this.body.angularVelocity);
         Quaterniond orientation = new Quaterniond(this.body.orientation);
-        double oldBalloonVolume = Math.max(1, old.getBalloonVolume());
+        double oldBalloonVolume = Math.max(1, old.balloonVolume());
 
         for (int index = 1; index < pieces.size(); index++) {
             Set<BlockPos> cells = pieces.get(index);
@@ -1949,7 +1949,7 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
                 }
             }
             child.syncEngines();
-            child.hotAir = this.hotAir * piece.getBalloonVolume() / oldBalloonVolume;
+            child.hotAir = this.hotAir * piece.balloonVolume() / oldBalloonVolume;
             child.structureSyncPending = true;
             child.structureSyncTicks = STRUCTURE_SYNC_TICKS;
             child.structureDirty = true;
@@ -1991,7 +1991,7 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         this.body.position.add(shift);
         this.body.setMassProperties(kept.getMass(), kept.getInertiaLocal());
         this.structure = kept;
-        this.hotAir = this.hotAir * kept.getBalloonVolume() / oldBalloonVolume;
+        this.hotAir = this.hotAir * kept.balloonVolume() / oldBalloonVolume;
         if (this.anchored && kept.anchors().isEmpty()) {
             this.anchored = false;
         }
