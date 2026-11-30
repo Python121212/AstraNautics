@@ -9,10 +9,13 @@ import com.astranautics.block.PropellerBlock;
 import com.astranautics.block.RotatorBlock;
 import com.astranautics.block.SteamEngineBlock;
 import com.astranautics.config.AstraConfig;
+import com.astranautics.item.ModItems;
 import com.astranautics.physics.Aerodynamics;
 import com.astranautics.physics.ContactCache;
 import com.astranautics.physics.EngineFuel;
+import com.astranautics.item.GlueItem;
 import com.astranautics.physics.HotAir;
+import com.astranautics.physics.HullGraph;
 import com.astranautics.physics.Rotators;
 import com.astranautics.physics.RpmSource;
 import com.astranautics.physics.PhysicsParams;
@@ -28,7 +31,9 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.NonNullList;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.FriendlyByteBuf;
@@ -122,6 +127,12 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
     private final Vector3d lastPunchPoint = new Vector3d();
     /** Saved block entity data per local voxel (chest contents, sign text, ...). */
     private final Map<BlockPos, CompoundTag> blockEntities = new LinkedHashMap<>();
+
+    /**
+     * Glued pairs of hull cells. Face contact alone decides what holds together, so this is
+     * what keeps two parts of a hull in one piece after the blocks between them are gone.
+     */
+    private final Set<HullGraph.Bond> glue = new LinkedHashSet<>();
     /**
      * Live steam engines of the hull, keyed by local cell. A hull's blocks are not in the
      * world, so engines cannot run as block entities: their throttle, fuel and RPM live here
@@ -647,6 +658,18 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             this.setPos(body.position.x, body.position.y, body.position.z);
         }
 
+        this.glue.clear();
+        if (tag.contains("Glue", Tag.TAG_LIST)) {
+            ListTag glueList = tag.getList("Glue", Tag.TAG_LIST);
+            for (int i = 0; i < glueList.size(); i++) {
+                ListTag pair = (ListTag) glueList.get(i);
+                if (pair.size() != 2) {
+                    continue;
+                }
+                this.glue.add(HullGraph.Bond.of(readBondEnd(pair.getList(0)), readBondEnd(pair.getList(1))));
+            }
+        }
+
         this.blockEntities.clear();
         if (tag.contains("BlockEntities", Tag.TAG_LIST)) {
             ListTag list = tag.getList("BlockEntities", Tag.TAG_COMPOUND);
@@ -702,6 +725,14 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         bodyTag.putDouble("WZ", body.angularVelocity.z);
         tag.put("Body", bodyTag);
 
+        if (!this.glue.isEmpty()) {
+            ListTag glueList = new ListTag();
+            for (HullGraph.Bond bond : this.glue) {
+                glueList.add(writeBond(bond));
+            }
+            tag.put("Glue", glueList);
+        }
+
         if (!this.blockEntities.isEmpty()) {
             ListTag list = new ListTag();
             for (Map.Entry<BlockPos, CompoundTag> entry : this.blockEntities.entrySet()) {
@@ -755,6 +786,13 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
 
         ItemStack stack = player.getItemInHand(hand);
         VoxelHit hit = this.raycastHull(player.getEyePosition(), player.getLookAngle());
+
+        // Glue keeps the hull in one piece: click two cells and the pair stays welded even
+        // when the blocks between them are gone. Handled here because a hull is an entity,
+        // so no block ever sees this click.
+        if (!stack.isEmpty() && stack.is(ModItems.GLUE.get())) {
+            return GlueItem.handle(this, player, hit == null ? null : hit.cell(), stack);
+        }
 
         // A switch that is part of the hull is the hull's own "off" control. It has to be
         // handled here: once assembled the switch is no longer a block in the world, so
@@ -1815,8 +1853,194 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             this.discard();
             return true;
         }
+
+        // Breaking the last block between two parts of a hull splits it in two, the way
+        // Create: Aeronautics turns one contraption into one per disconnected piece.
+        List<Set<BlockPos>> pieces = HullGraph.components(voxels.keySet(), this.glue);
+        if (pieces.size() > 1) {
+            this.splitHull(level, voxels, pieces, dropAt);
+            return true;
+        }
+
         this.applyVoxels(ShipStructure.of(voxels));
         return true;
+    }
+
+    /** Glued pairs of cells of this hull. Mutable: the glue item edits it in place. */
+    public Set<HullGraph.Bond> getGlue() {
+        return this.glue;
+    }
+
+    /** Called after a bond changed; glue is saved with the entity, so there is nothing to rebuild. */
+    public void markGlueDirty() {
+        this.wake();
+    }
+
+    /**
+     * Breaks a hull into its connected pieces: the biggest one stays in this entity (keeping its
+     * passengers and its engine state) and every other piece becomes a new hull next to it.
+     *
+     * <p>Each new piece keeps the velocity it had at its own centre of mass
+     * ({@code v + ω × r}), so a spinning hull does not stop spinning when it comes apart, and
+     * the pieces do not overlap: their cells are disjoint and their local frames are the same
+     * ones they had on the parent.</p>
+     */
+    private void splitHull(ServerLevel level, Map<BlockPos, BlockState> voxels,
+                           List<Set<BlockPos>> pieces, Vector3d lastBreakAt) {
+        ShipStructure old = this.structure;
+        if (old == null) {
+            return;
+        }
+
+        Vector3d oldCom = new Vector3d(old.getCenterOfMass());
+        Vector3d basePosition = new Vector3d(this.body.position);
+        Vector3d linear = new Vector3d(this.body.linearVelocity);
+        Vector3d angular = new Vector3d(this.body.angularVelocity);
+        Quaterniond orientation = new Quaterniond(this.body.orientation);
+        double oldBalloonVolume = Math.max(1, old.balloonVolume());
+
+        for (int index = 1; index < pieces.size(); index++) {
+            Set<BlockPos> cells = pieces.get(index);
+            Map<BlockPos, BlockState> pieceVoxels = new LinkedHashMap<>();
+            for (BlockPos pos : cells) {
+                BlockState state = voxels.get(pos);
+                if (state != null) {
+                    pieceVoxels.put(pos, state);
+                }
+            }
+            if (pieceVoxels.isEmpty()) {
+                continue;
+            }
+
+            PhysicsShip child;
+            ShipStructure piece;
+            Vector3d offset = new Vector3d();
+            try {
+                piece = ShipStructure.of(pieceVoxels);
+                offset.set(piece.getCenterOfMass()).sub(oldCom);
+                this.body.getRotationMatrix().transform(offset);
+
+                child = ModEntities.PHYSICS_SHIP.get().create(level);
+                if (child == null) {
+                    continue;
+                }
+                child.initialise(piece, new Vector3d(basePosition).add(offset));
+            } catch (Exception exception) {
+                AstraNautics.LOGGER.error("[astranautics] splitting hull {} failed", this.getId(), exception);
+                continue;
+            }
+
+            child.body.orientation.set(orientation).normalize();
+            child.body.updateRotationMatrix();
+            child.pushOrientation();
+            child.body.linearVelocity.set(new Vector3d(angular).cross(offset).add(linear));
+            child.body.angularVelocity.set(angular);
+
+            // A piece keeps the glue that is inside it, and the state of the cells it took.
+            child.glue.addAll(HullGraph.retain(this.glue, cells));
+            for (BlockPos pos : cells) {
+                CompoundTag stored = this.blockEntities.get(pos);
+                if (stored != null) {
+                    child.blockEntities.put(pos, stored);
+                }
+                EngineState engine = this.engines.get(pos);
+                if (engine != null) {
+                    child.engines.put(pos, engine);
+                }
+            }
+            child.syncEngines();
+            child.hotAir = this.hotAir * piece.balloonVolume() / oldBalloonVolume;
+            child.structureSyncPending = true;
+            child.structureSyncTicks = STRUCTURE_SYNC_TICKS;
+            child.structureDirty = true;
+            child.indexStale = true;
+            child.wake();
+
+            try {
+                if (!level.addFreshEntity(child)) {
+                    continue;
+                }
+            } catch (Exception exception) {
+                AstraNautics.LOGGER.error("[astranautics] spawning a split hull failed", exception);
+                continue;
+            }
+
+            level.playSound(null, lastBreakAt.x, lastBreakAt.y, lastBreakAt.z,
+                    SoundEvents.STONE_BREAK, SoundSource.BLOCKS, 0.9F, 0.7F);
+            this.moveRidersTo(child);
+        }
+
+        // The piece that stays: same body, minus the cells that broke off. Momentum is not
+        // rescaled here (unlike a single block being added) because the missing mass is now a
+        // separate body that carries the momentum of its own cells.
+        Set<BlockPos> keep = pieces.get(0);
+        Map<BlockPos, BlockState> keepVoxels = new LinkedHashMap<>();
+        for (BlockPos pos : keep) {
+            BlockState state = voxels.get(pos);
+            if (state != null) {
+                keepVoxels.put(pos, state);
+            }
+        }
+        this.glue.retainAll(HullGraph.retain(this.glue, keep));
+        this.blockEntities.keySet().retainAll(keep);
+        this.engines.keySet().retainAll(keep);
+
+        ShipStructure kept = ShipStructure.of(keepVoxels);
+        Vector3d shift = new Vector3d(kept.getCenterOfMass()).sub(oldCom);
+        this.body.getRotationMatrix().transform(shift);
+        this.body.position.add(shift);
+        this.body.setMassProperties(kept.getMass(), kept.getInertiaLocal());
+        this.structure = kept;
+        this.hotAir = this.hotAir * kept.balloonVolume() / oldBalloonVolume;
+        if (this.anchored && kept.anchors().isEmpty()) {
+            this.anchored = false;
+        }
+        if (this.carriedBy != null && !hasHook(kept)) {
+            this.carriedBy = null;
+        }
+        this.syncEngines();
+        this.structureSyncPending = true;
+        this.structureSyncTicks = STRUCTURE_SYNC_TICKS;
+        this.structureDirty = true;
+        this.indexStale = true;
+        this.setPos(this.body.position.x, this.body.position.y, this.body.position.z);
+        this.updateBoundingExtents();
+        this.wake();
+
+        Component message = Component.translatable("message.astranautics.ship.splits", pieces.size())
+                .withStyle(ChatFormatting.GRAY);
+        for (ServerPlayer nearby : level.players()) {
+            if (nearby.distanceToSqr(this) < 64.0D * 64.0D) {
+                nearby.displayClientMessage(message, true);
+            }
+        }
+    }
+
+    /** Moves the passengers that stood on the part that broke off onto the new hull. */
+    private void moveRidersTo(PhysicsShip child) {
+        if (this.getPassengers().isEmpty()) {
+            return;
+        }
+        AABB bounds = child.getBoundingBox().inflate(1.5D);
+        for (Entity passenger : new ArrayList<>(this.getPassengers())) {
+            if (!bounds.contains(passenger.position())) {
+                continue;
+            }
+            passenger.stopRiding();
+            if (!passenger.startRiding(child, true)) {
+                passenger.setPos(passenger.getX(), passenger.getY(), passenger.getZ());
+            }
+        }
+    }
+
+    /** Small particle puff at the world position of a hull cell (glue feedback). */
+    public void structureParticles(BlockPos cell, int count) {
+        if (!(this.level() instanceof ServerLevel level)) {
+            return;
+        }
+        Vector3d at = new Vector3d();
+        this.voxelWorldCenter(cell, at);
+        level.sendParticles(ParticleTypes.CRIT, at.x, at.y, at.z, count, 0.15D, 0.15D, 0.15D, 0.02D);
     }
 
     /**
@@ -2256,5 +2480,25 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
     @Override
     public boolean isPushable() {
         return false;
+    }
+
+    /** NBT: one glued pair as a list of two {@code [x, y, z]} int lists. */
+    private static ListTag writeBond(HullGraph.Bond bond) {
+        ListTag pair = new ListTag();
+        pair.add(writeBondEnd(bond.a()));
+        pair.add(writeBondEnd(bond.b()));
+        return pair;
+    }
+
+    private static ListTag writeBondEnd(BlockPos pos) {
+        ListTag end = new ListTag();
+        end.add(IntTag.valueOf(pos.getX()));
+        end.add(IntTag.valueOf(pos.getY()));
+        end.add(IntTag.valueOf(pos.getZ()));
+        return end;
+    }
+
+    private static BlockPos readBondEnd(ListTag end) {
+        return new BlockPos(end.getInt(0), end.getInt(1), end.getInt(2));
     }
 }

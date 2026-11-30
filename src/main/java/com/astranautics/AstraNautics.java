@@ -6,6 +6,7 @@ import com.astranautics.config.AstraConfig;
 import com.astranautics.entity.ModEntities;
 import com.astranautics.physics.ShipPhysicsTicker;
 import com.astranautics.physics.ShipWorld;
+import com.astranautics.item.GlueItem;
 import com.astranautics.physics.VoxelMining;
 import com.astranautics.item.ModItems;
 import com.astranautics.network.PhysicsNetwork;
@@ -52,6 +53,7 @@ public class AstraNautics {
     @SubscribeEvent
     public void onServerStopped(ServerStoppedEvent event) {
         VoxelMining.clear();
+        GlueItem.clearSelections();
     }
 
     private void commonSetup(final FMLCommonSetupEvent event) {

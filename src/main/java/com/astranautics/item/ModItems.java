@@ -52,6 +52,9 @@ public class ModItems {
     public static final RegistryObject<Item> SAIL = ITEMS.register("sail",
             () -> new BlockItem(ModBlocks.SAIL.get(), new Item.Properties()));
 
+    /** Glue for hull cells: keeps a hull in one piece across gaps. */
+    public static final RegistryObject<Item> GLUE = ITEMS.register("glue", GlueItem::new);
+
     public static void register(IEventBus eventBus) {
         ITEMS.register(eventBus);
     }

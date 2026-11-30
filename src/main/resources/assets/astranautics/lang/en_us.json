@@ -107,5 +107,19 @@
   "ponder.astranautics.hot_air_burner.title.0": "Heating a balloon",
   "ponder.astranautics.hot_air_burner.body.0": "Bolt this under the envelope and give it a redstone signal: it fills the air sealed inside with hot air, and **that** is what lifts the ship. The envelope on its own is a bag of cold air.",
   "ponder.astranautics.hot_air_burner.title.1": "How much lift",
-  "ponder.astranautics.hot_air_burner.body.1": "The signal strength sets how much it fills: 500 m3 at signal 1 already fills a 25 m3 balloon. Two burners heat the same balloon faster. No fuel is needed, and cold air drains away slowly once the signal stops."
+  "ponder.astranautics.hot_air_burner.body.1": "The signal strength sets how much it fills: 500 m3 at signal 1 already fills a 25 m3 balloon. Two burners heat the same balloon faster. No fuel is needed, and cold air drains away slowly once the signal stops.",
+  "item.astranautics.glue": "Hull Glue",
+  "message.astranautics.glue.first": "First point: (%s, %s, %s) - click a second cell to glue",
+  "message.astranautics.glue.bound": "Glued (%s, %s, %s) to (%s, %s, %s), %s blocks apart",
+  "message.astranautics.glue.too_far": "Too far apart (at most %s blocks)",
+  "message.astranautics.glue.same": "That is the same block",
+  "message.astranautics.glue.already": "Those two cells are already glued",
+  "message.astranautics.glue.removed": "Removed %s glue bonds",
+  "message.astranautics.glue.none": "Nothing is glued to that block",
+  "message.astranautics.glue.miss": "Aim at the hull",
+  "message.astranautics.ship.splits": "The hull broke into %s pieces",
+  "ponder.astranautics.glue.title.0": "Breaks apart",
+  "ponder.astranautics.glue.body.0": "A physical hull is one ship only while its blocks **share faces**. Break a thin section and everything past it becomes a ship of its own, keeping its speed and spin.",
+  "ponder.astranautics.glue.title.1": "Glue holds it together",
+  "ponder.astranautics.glue.body.1": "Click two cells with glue and the pair stays fixed. Even with every block between them gone it is still one ship. Sneak + click removes it (up to 4 blocks apart)."
 }

@@ -32,6 +32,7 @@ public final class PonderRegistry {
         register("anchor", ModItems.ANCHOR.get(), 2);
         register("hook", ModItems.HOOK.get(), 2);
         register("sail", ModItems.SAIL.get(), 2);
+        register("glue", ModItems.GLUE.get(), 2);
     }
 
     private PonderRegistry() {
