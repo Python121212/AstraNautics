@@ -744,6 +744,51 @@ def sail() -> Canvas:
     return canvas
 
 
+def physics_switch_back() -> Canvas:
+    """The mounting side of the switch: a blank steel plate with a brass collar.
+
+    The front carries the lever; the back has to read as "the hull bolts on here" at a
+    glance, so it is darker, flat and symmetrical, with no mechanism on it.
+    """
+    casing_dark, casing_d1, casing_mid, casing_light, casing_hi = PALETTE["casing"]
+    sdark, sd1, smid, slight, shi = PALETTE["steel"]
+    canvas = casing(71, rivets=False)
+
+    plate(canvas, 1, 1, 14, 14, "casing")
+    canvas.rect(2, 2, 13, 13, sd1)
+    canvas.bevel(2, 2, 13, 13, smid, sdark)
+
+    # Flat recessed face: no lever, no lamp - just the weld ring the hull sits in.
+    canvas.rect(4, 4, 11, 11, sdark)
+    canvas.bevel(4, 4, 11, 11, shade(sdark, 0.8), smid)
+    canvas.rect(6, 6, 9, 9, shade(sdark, 0.85))
+
+    # Brass weld collar around the centre, and the four mounting bolts.
+    canvas.ring(7.5, 7.5, 4.6, 1.0, PALETTE["brass"][1])
+    canvas.ring(7.5, 7.5, 5.4, 1.0, PALETTE["brass"][0])
+    for (x, y) in ((2, 2), (12, 2), (2, 12), (12, 12)):
+        bolt(canvas, x, y)
+
+    # Two stiffening ribs, the only asymmetric thing on the back.
+    canvas.hline(5, 4, 11, shade(sdark, 1.25))
+    canvas.hline(10, 4, 11, shade(sdark, 0.75))
+    return canvas
+
+
+def physics_switch_side() -> Canvas:
+    """A plain side of the switch: casing, one seam, four rivets. No lever, no plate."""
+    casing_dark, casing_d1, casing_mid, casing_light, casing_hi = PALETTE["casing"]
+    sdark, sd1, smid, slight, shi = PALETTE["steel"]
+    canvas = casing(71, rivets=True)
+    canvas.hline(7, 1, 14, casing_dark)
+    canvas.hline(8, 1, 14, casing_light)
+    canvas.vline(7, 1, 6, casing_dark)
+    canvas.vline(7, 9, 14, casing_mid)
+    canvas.rect(2, 2, 3, 3, casing_mid)
+    canvas.rect(12, 2, 13, 3, casing_mid)
+    return canvas
+
+
 def physics_switch(on: bool) -> Canvas:
     """A chunky knife switch on a grey face plate: the whole switch of the mod."""
     casing_dark, casing_d1, casing_mid, casing_light, casing_hi = PALETTE["casing"]
@@ -882,12 +927,15 @@ TEXTURES = {
     "balloon": balloon,
     "sail": sail,
     "physics_switch_off": lambda: physics_switch(False),
+    "physics_switch_side": physics_switch_side,
+    "physics_switch_back": physics_switch_back,
     "physics_switch_on": lambda: physics_switch(True),
 }
 
 
 PREVIEW = [
-    "physics_switch_off", "physics_switch_on", "cogwheel_end", "flywheel_end",
+    "physics_switch_off", "physics_switch_on", "physics_switch_back", "physics_switch_side",
+    "cogwheel_end", "flywheel_end",
     "steam_engine_side_lit", "propeller_front", "anchor_top_linked", "sail",
     "hot_air_burner_side_lit", "hot_air_burner_top_lit",
 ]

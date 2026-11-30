@@ -209,7 +209,7 @@ public class PhysicsSwitchBlockEntity extends BlockEntity {
         }
 
         ShipAssembler.Result result = ShipAssembler.assemble(level, this.worldPosition,
-                AstraConfig.ASSEMBLY_RADIUS.get(), AstraConfig.MAX_BLOCKS.get());
+                this.switchFront(level), AstraConfig.ASSEMBLY_RADIUS.get(), AstraConfig.MAX_BLOCKS.get());
         this.lastBlockCount = result.blocks();
         this.lastReason = result.reason();
         this.lastReasonArg = result.arg();
@@ -229,6 +229,15 @@ public class PhysicsSwitchBlockEntity extends BlockEntity {
             this.logFailure(level, result.detail());
         }
         return result;
+    }
+
+    /** The lever face of this switch: the hull hangs on the opposite side. */
+    public net.minecraft.core.Direction switchFront(ServerLevel level) {
+        BlockState state = level.getBlockState(this.worldPosition);
+        if (state.getBlock() instanceof PhysicsSwitchBlock) {
+            return state.getValue(PhysicsSwitchBlock.FACING);
+        }
+        return net.minecraft.core.Direction.UP;
     }
 
     /** Dissolves the linked ship and returns how many blocks were put back. */
@@ -274,6 +283,7 @@ public class PhysicsSwitchBlockEntity extends BlockEntity {
         String previewText = "-";
         if (enabled && this.shipId == null && this.level instanceof ServerLevel serverLevel) {
             previewText = String.valueOf(ShipAssembler.preview(serverLevel, this.worldPosition,
+                    this.switchFront(serverLevel),
                     AstraConfig.ASSEMBLY_RADIUS.get(), AstraConfig.MAX_BLOCKS.get()));
         }
 

@@ -19,7 +19,7 @@ public final class PonderRegistry {
     private static final Map<Item, PonderEntry> ENTRIES = new LinkedHashMap<>();
 
     static {
-        register("physics_switch", ModItems.PHYSICS_SWITCH.get(), 2);
+        register("physics_switch", ModItems.PHYSICS_SWITCH.get(), 3);
         register("balloon", ModItems.BALLOON.get(), 2);
         register("hot_air_burner", ModItems.HOT_AIR_BURNER.get(), 2);
         register("propeller", ModItems.PROPELLER.get(), 2);
