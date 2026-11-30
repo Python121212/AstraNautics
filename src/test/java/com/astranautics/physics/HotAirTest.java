@@ -17,7 +17,8 @@ class HotAirTest {
         assertEquals(0.0D, HotAir.capacity(500.0D, 0), EPSILON, "no signal, no heat");
         assertEquals(500.0D, HotAir.capacity(500.0D, 15), EPSILON);
         assertEquals(500.0D / 15.0D, HotAir.capacity(500.0D, 1), EPSILON);
-        assertEquals(250.0D, HotAir.capacity(500.0D, 8), 1.0E-9D);
+        assertEquals(500.0D * 8.0D / 15.0D, HotAir.capacity(500.0D, 8), 1.0E-9D);
+        assertEquals(300.0D, HotAir.capacity(300.0D, 15), EPSILON);
         assertEquals(100.0D, HotAir.capacity(100.0D, 15), EPSILON);
     }
 
