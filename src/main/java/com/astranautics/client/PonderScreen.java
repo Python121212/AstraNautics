@@ -52,10 +52,14 @@ public class PonderScreen extends Screen {
     private static final int BODY = 0xFFB9B9C4;
     private static final int SUBTLE = 0xFF8A8A96;
 
-    private static final int PLATFORM_LIGHT = 0xFFE9E9EC;
-    private static final int PLATFORM_DARK = 0xFFCBCBD4;
-    private static final int PLATFORM_SIDE = 0xFF8C8C98;
+    private static final int PLATFORM_LIGHT = 0xFFF1F1F4;
+    private static final int PLATFORM_DARK = 0xFFBDBDC8;
+    private static final int PLATFORM_SIDE = 0xFF7E7E8A;
+    private static final int PLATFORM_RIM = 0xFFFFFFFF;
     private static final int SHADOW = 0x55000000;
+
+    /** Tiles per side on the platform top, the way a ponder stage is tiled. */
+    private static final int CHECKER = 4;
 
     private static final int LINE = 11;
     private static final int HEADER_ICON = 22;
@@ -75,6 +79,9 @@ public class PonderScreen extends Screen {
     private Component heading;
     private ItemStack stack;
     private int page;
+
+    /** Scratch for the tile boundaries of one scanline, reused every frame. */
+    private final int[] cuts = new int[CHECKER * 2];
 
     private final List<Hit> railHits = new ArrayList<>();
     private final List<Item> railItems = new ArrayList<>();
@@ -98,12 +105,12 @@ public class PonderScreen extends Screen {
         this.renderBackground(graphics);
         graphics.fill(0, 0, this.width, this.height, DIM);
 
-        // A scene needs a stage: the platform sits low, the controls live under it.
-        int halfW = Math.max(44, Math.min(112, this.width / 6));
+        // A scene needs a stage: the platform sits low and wide, the controls live under it.
+        int halfW = Math.max(52, Math.min(120, this.width / 6));
         int halfH = halfW / 2;
-        int slab = Math.max(5, halfH / 5);
+        int slab = Math.max(6, halfH / 4);
         int centerX = this.width / 2;
-        int platformY = this.height - 62 - halfH - slab;
+        int platformY = this.height - 55 - halfH - slab;
 
         this.railHits.clear();
         this.railItems.clear();
@@ -112,8 +119,10 @@ public class PonderScreen extends Screen {
         this.renderHeader(graphics);
         this.renderRail(graphics, mouseX, mouseY);
         this.renderPlatform(graphics, centerX, platformY, halfW, halfH, slab);
-        this.renderModel(graphics, centerX, platformY, Math.max(26.0F, Math.min(54.0F, halfW * 0.55F)));
-        this.renderCaption(graphics, centerX + halfW + 14, Math.max(40, platformY - 122));
+        this.renderModel(graphics, centerX, platformY, Math.max(30.0F, Math.min(96.0F, halfW * 0.8F)));
+        // The text hangs just above the platform's top point, beside the block, the way a
+        // ponder floats its storyboard text next to the contraption.
+        this.renderCaption(graphics, centerX + halfW - 18, platformY - halfH - 8);
         this.renderControls(graphics, mouseX, mouseY);
 
         String hint = Component.translatable("ponder.astranautics.hint", "\u2190 \u2192").getString();
@@ -181,13 +190,15 @@ public class PonderScreen extends Screen {
      * horizontal spans so it needs no texture of its own.
      */
     private void renderPlatform(GuiGraphics graphics, int cx, int cy, int halfW, int halfH, int slab) {
+        // A soft shadow on the air under the platform, so it reads as a floating island.
+        this.diamond(graphics, cx, cy + slab + 6, (int) (halfW * 0.92F), (int) (halfH * 0.92F), SHADOW);
         // The slab first, one step lower, so its edge shows around the bottom of the top face.
         this.diamond(graphics, cx, cy + slab, halfW, halfH, PLATFORM_SIDE);
         this.diamond(graphics, cx, cy, halfW, halfH, PLATFORM_LIGHT);
 
-        // A 2x2 checker in platform space: the two tile boundaries are the diagonals through
-        // the middle, so on each scanline they sit at x = cx -+ halfW * v. Three spans a row,
-        // light / dark / light, and the moving split points make the tiles look square.
+        // The tile grid, in platform space: the boundaries are the two families of diagonals
+        // u + v = const and u - v = const, so on a scanline they sit at halfW * (offset -+ v).
+        // Walking left to right, every boundary crossed flips the tile colour.
         for (int dy = -halfH; dy < halfH; dy++) {
             int span = Math.round(halfW * (1.0F - Math.abs(dy) / (float) halfH));
             if (span <= 0) {
@@ -196,14 +207,52 @@ public class PonderScreen extends Screen {
             float v = dy / (float) halfH;
             int left = cx - span;
             int right = cx + span;
-            int first = Math.max(left, Math.min(right, cx + Math.round(-halfW * v)));
-            int second = Math.max(left, Math.min(right, cx + Math.round(halfW * v)));
-            int low = Math.min(first, second);
-            int high = Math.max(first, second);
             int y = cy + dy;
-            graphics.fill(left, y, low, y + 1, PLATFORM_LIGHT);
-            graphics.fill(low, y, high, y + 1, PLATFORM_DARK);
-            graphics.fill(high, y, right, y + 1, PLATFORM_LIGHT);
+
+            int count = 0;
+            for (int k = 1; k < CHECKER; k++) {
+                float offset = (2 * k - CHECKER) / (float) CHECKER;
+                int first = cx + Math.round(halfW * (offset - v));
+                int second = cx + Math.round(halfW * (offset + v));
+                if (first > left && first < right) {
+                    this.cuts[count++] = first;
+                }
+                if (second > left && second < right) {
+                    this.cuts[count++] = second;
+                }
+            }
+            for (int i = 1; i < count; i++) {
+                int value = this.cuts[i];
+                int j = i - 1;
+                while (j >= 0 && this.cuts[j] > value) {
+                    this.cuts[j + 1] = this.cuts[j];
+                    j--;
+                }
+                this.cuts[j + 1] = value;
+            }
+
+            float u0 = -(1.0F - Math.abs(v));
+            int parity = (int) (Math.floor(u0 + v + 1.0F) + Math.floor(u0 - v + 1.0F)) & 1;
+            int from = left;
+            for (int i = 0; i < count; i++) {
+                int to = this.cuts[i];
+                if (to > from) {
+                    graphics.fill(from, y, to, y + 1, parity == 0 ? PLATFORM_LIGHT : PLATFORM_DARK);
+                }
+                from = to;
+                parity ^= 1;
+            }
+            if (right > from) {
+                graphics.fill(from, y, right, y + 1, parity == 0 ? PLATFORM_LIGHT : PLATFORM_DARK);
+            }
+        }
+        // Light catching the two upper edges, which is what makes the block look planted.
+        for (int dy = -halfH; dy <= 0; dy++) {
+            int span = Math.round(halfW * (1.0F - Math.abs(dy) / (float) halfH));
+            if (span > 1) {
+                graphics.fill(cx - span, cy + dy, cx - span + 2, cy + dy + 1, PLATFORM_RIM);
+                graphics.fill(cx + span - 2, cy + dy, cx + span, cy + dy + 1, PLATFORM_RIM);
+            }
         }
     }
 
@@ -247,8 +296,12 @@ public class PonderScreen extends Screen {
         RenderSystem.enableCull();
     }
 
-    /** The page's text, floating beside the block like storyboard text over a ponder scene. */
-    private void renderCaption(GuiGraphics graphics, int x, int y) {
+    /**
+     * The page's text, floating beside the block like storyboard text over a ponder scene.
+     *
+     * @param bottom the lowest pixel the box may reach - the top of the platform
+     */
+    private void renderCaption(GuiGraphics graphics, int x, int bottom) {
         PonderEntry.Page current = this.currentPage();
         int pad = 7;
         int boxW = Math.min(214, Math.max(120, this.width - x - 10));
@@ -263,9 +316,9 @@ public class PonderScreen extends Screen {
         List<FormattedCharSequence> body = this.font.split(rich(current.body()), boxW - pad * 2);
 
         int headHeight = pad * 2 + heading.size() * LINE;
-        int room = Math.max(0, (this.height - 64) - y);
-        int lines = Math.min(body.size(), Math.max(0, (room - headHeight - 3) / LINE));
+        int lines = Math.min(body.size(), Math.max(0, (bottom - 38 - headHeight - 3) / LINE));
         int boxH = headHeight + (lines > 0 ? 3 + lines * LINE : 0);
+        int y = Math.max(38, bottom - boxH);
 
         graphics.fill(x, y, x + boxW, y + boxH, PANEL);
         this.frame(graphics, x, y, boxW, boxH, EDGE_LIGHT);
