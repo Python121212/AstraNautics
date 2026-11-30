@@ -285,7 +285,7 @@ drag = airDrag · p · A(v方向の断面積) · v²  +  balloonDrag · p · (�
 
 ### S（次の 1〜2 版でやる）
 
-1. **翼と迎角**（本家の Symmetric Sail 相当）: 迎角で揚力、失速角で失速。操縦輪・スロットルとセット
+1. ~~**翼と迎角**~~ — v3.18.0 完了。~~**分割と接着**~~ — v3.22.0 完了（下の 9 章）
 2. **ジャイロ式安定**（Gyroscopic propeller bearing 相当、3.6 の式）
 3. **力の可視化**（Contraption Diagram 相当）: 矢印 + 総質量 + 重心。データは `Aerodynamics.summarise` で揃いつつある
 4. **船内センサー**（速度・高度・傾斜 → 船上レッドストーン）: v3.11 の `HullRedstone` に**出力**を足すだけ
@@ -376,3 +376,33 @@ F    = q·liftGain·2s√(1−s²)·n_perp − q·dragGain·(0.08+s²)·v̂
 ピークが 45° / 機首上げだけで揚力が出る / ダイヤル ±15° が蝶番角 / 無風で無力 / 垂直板は
 ヨーを戻す（風見鶏）/ 重心上の板は回さない / 速度² / **同じ翼力で質量 10 倍なら加速度 1/10** /
 `liftMass` の勘定。
+
+---
+
+## 9. v3.22.0 で本家仕様に合わせたこと（構造の分割と接着）
+
+### 9.1 本家の挙動（一次資料から）
+
+| 本家 | 出典 | この MOD |
+| --- | --- | --- |
+| `Physics Assembler` は**接着されたブロック**を物理オブジェクト（sublevel）にする | Physics Assembler（Miraheze / Fandom） | 物理トグルスイッチは**連結ブロック**を組み立てる（従来どおり） |
+| **contraption が分断されたら、それぞれが別々の contraption になる** | Fandom「Physics Assembler」: "When a Contraption is physically split, each half will split into its own Physics Contraption." | `HullGraph.components` で連結成分を求め、2 つ以上なら**別エンティティに分割** |
+| 分かれた 2 つは **Slime Ball で 1 つに戻せる** | Pixly の解説: "a Slime Ball merges any two back into one" | **未実装**（候補。今は接着剤で事前に繋ぐ） |
+| 接着は Super Glue / Honey Glue。**2 か所を指定して領域を作る**（Ctrl+スクロールで面ごとに伸縮、Alt で空中に角） | 本家ガイド | クリック 2 点で**ボンド**（面ではなくセル 2 つを結ぶ）。最大 4 ブロックまで離せる |
+| 組み立て時は**斜めの接触も取り込む**ことがある | 本家ガイド "Blocks touching on diagonal edges get pulled in too" | 組み立ては面のみ（従来の BFS）。**分割も面のみ**。斜めは糊で補う想定 |
+
+### 9.2 分割の実装
+
+* `physics/HullGraph`: 純粋関数。`components(cells, bonds)` / `retain(bonds, cells)` / `touches` / `Bond`
+* `PhysicsShip.breakVoxelAt` → 連結成分が 2 つ以上なら `splitHull`
+  * 大きいピースが元のエンティティ（ID・乗員・エンジン状態を維持）
+  * 残りのピースは新しい `PhysicsShip`。位置は `position + R·(com_i − com_old)`、速度は `v + ω × r_i`
+  * 熱気は袋の体積比、`blockEntities`・`EngineState`・接着はセル単位で移譲
+  * 乗員は新しいピースの AABB に入っていれば乗り換え
+* 接着は船の NBT（`Glue`）。同期パケットは増やしていない
+
+### 9.3 検証
+
+`HullGraphTest`（9 件）: 5 連の真ん中を壊すと 2 ピース / 大きいピースが先頭 / ギャップ越しの
+接着で 1 ピース / 端点の消えたボンドは無視 / Bond の正規化 / 斜めは繋がらない / 斜めも接着なら繋がる /
+3×3 のリングは 1 ピース / 到達距離の境界。

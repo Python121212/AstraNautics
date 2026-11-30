@@ -35,6 +35,7 @@ public class ModCreativeTabs {
                         output.accept(ModItems.ANCHOR.get());
                         output.accept(ModItems.HOOK.get());
                         output.accept(ModItems.SAIL.get());
+                        output.accept(ModItems.GLUE.get());
                     })
                     .build());
 

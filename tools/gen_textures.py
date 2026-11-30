@@ -29,10 +29,12 @@ import struct
 import zlib
 
 SIZE = 16
-OUT_DIR = os.path.join(
+_TEXTURE_ROOT = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    "src", "main", "resources", "assets", "astranautics", "textures", "block",
+    "src", "main", "resources", "assets", "astranautics", "textures",
 )
+OUT_DIR = os.path.join(_TEXTURE_ROOT, "block")
+ITEM_DIR = os.path.join(_TEXTURE_ROOT, "item")
 
 Color = tuple[int, int, int]
 Pixel = tuple[int, int, int, int]
@@ -66,6 +68,34 @@ def write_png(path: str, canvas: "Canvas") -> None:
         for x in range(SIZE):
             r, g, b = canvas.px[y][x]
             raw.extend(struct.pack("4B", r, g, b, 255))
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return (struct.pack(">I", len(data)) + tag + data
+                + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
+
+    png = (b"\x89PNG\r\n\x1a\n"
+           + chunk(b"IHDR", struct.pack(">IIBBBBB", SIZE, SIZE, 8, 6, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(bytes(raw), 9))
+           + chunk(b"IEND", b""))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as handle:
+        handle.write(png)
+
+
+RGBA = tuple[int, int, int, int]
+
+
+def write_rgba_png(path: str, pixels: "list[list[RGBA | None]]") -> None:
+    """Write a 16x16 RGBA PNG. Transparent pixels are written with alpha 0 - item sprites
+    need the alpha channel, block textures never do."""
+    raw = bytearray()
+    for row in pixels:
+        raw.append(0)
+        for pixel in row:
+            if pixel is None:
+                raw.extend(struct.pack("4B", 0, 0, 0, 0))
+            else:
+                raw.extend(struct.pack("4B", *pixel))
 
     def chunk(tag: bytes, data: bytes) -> bytes:
         return (struct.pack(">I", len(data)) + tag + data
@@ -761,6 +791,65 @@ def physics_switch(on: bool) -> Canvas:
 
 
 # --------------------------------------------------------------------------- main
+def glue_icon() -> "list[list[RGBA | None]]":
+    """Item sprite for the hull glue: a squat jar of amber glue with a cork.
+
+    Item sprites are drawn straight into an RGBA grid (no Canvas) because the
+    background has to stay transparent.
+    """
+    grid: list[list[RGBA | None]] = [[None for _ in range(SIZE)] for _ in range(SIZE)]
+
+    outline = (*PALETTE["shadow"][0], 255)
+    glass = (*PALETTE["steel"][3], 255)
+    glass_dark = (*PALETTE["steel"][1], 255)
+    glass_light = (*PALETTE["steel"][4], 255)
+    cork = (*PALETTE["wood"][2], 255)
+    cork_dark = (*PALETTE["wood"][1], 255)
+    glue_mid = (*PALETTE["amber"][1], 255)
+    glue_light = (*PALETTE["amber"][2], 255)
+    glue_hi = (*PALETTE["amber"][3], 255)
+
+    def put(x: int, y: int, color: RGBA) -> None:
+        if 0 <= x < SIZE and 0 <= y < SIZE:
+            grid[y][x] = color
+
+    # Cork (top of the neck).
+    for x in range(6, 10):
+        for y in range(1, 3):
+            put(x, y, cork if y == 1 else cork_dark)
+    # Neck.
+    for x in range(6, 10):
+        for y in range(3, 5):
+            put(x, y, glass if x in (6, 9) else glue_mid)
+    # Body: rounded jar.
+    for y in range(5, 15):
+        for x in range(3, 13):
+            edge = (x in (3, 12)) or (y == 5) or (y == 14)
+            if (x in (3, 12)) and (y in (5, 14)):
+                continue
+            if edge:
+                put(x, y, outline if (x == 3 or y == 14) else glass_dark)
+            elif y >= 7:
+                put(x, y, glue_mid)
+            else:
+                put(x, y, glass)
+    # Glass highlight down the left of the body.
+    for y in range(6, 14):
+        put(4, y, glass_light)
+        put(5, y, glass)
+    # Glue surface line and a couple of bubbles.
+    for x in range(4, 12):
+        put(x, 7, glue_light)
+    put(7, 9, glue_hi)
+    put(8, 10, glue_hi)
+    put(10, 11, glue_light)
+    put(6, 12, glue_light)
+    # A drip running over the lip of the jar.
+    put(9, 5, glue_light)
+    put(9, 6, glue_hi)
+    return grid
+
+
 TEXTURES = {
     "shaft_side": shaft_side,
     "shaft_end": shaft_end,
@@ -824,14 +913,21 @@ def write_preview(path: str, scale: int = 8, cols: int = 4) -> None:
                   [bytearray(channel for pixel in row for channel in pixel) for row in canvas])
 
 
+ITEM_TEXTURES = {
+    "glue": glue_icon,
+}
+
+
 def main() -> int:
     for name, maker in sorted(TEXTURES.items()):
         write_png(os.path.join(OUT_DIR, name + ".png"), maker())
+    for name, maker in sorted(ITEM_TEXTURES.items()):
+        write_rgba_png(os.path.join(ITEM_DIR, name + ".png"), maker())
     root = os.path.dirname(OUT_DIR)
     for _ in range(6):                       # textures -> astranautics -> assets -> resources -> main -> src -> repo
         root = os.path.dirname(root)
     write_preview(os.path.join(root, "docs", "images", "block_textures.png"))
-    print(f"wrote {len(TEXTURES)} textures to {os.path.relpath(OUT_DIR)}")
+    print(f"wrote {len(TEXTURES)} block textures and {len(ITEM_TEXTURES)} item textures")
     return 0
 
 

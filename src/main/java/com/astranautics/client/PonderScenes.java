@@ -5,6 +5,7 @@ import com.astranautics.block.ModBlocks;
 import com.astranautics.item.ModItems;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.ArrayList;
@@ -129,6 +130,19 @@ final class PonderScenes {
                             Math.cos(angle) * BLADE, HUB + Math.sin(angle) * BLADE, -0.5D,
                             0.0D, 0.0D, turn * 3.0D);
                 }
+            }
+            // Glue: a three block bridge loses its middle and the halves drift apart, then the
+            // bond pulls them back together. The user's ■■_■■ example, acted out.
+            case "glue" -> {
+                boolean broken = t > 0.35D && t < 0.72D;
+                double drift = broken ? Math.min(1.0D, (t - 0.35D) * 5.0D) : 0.0D;
+                double slide = broken ? Math.min(1.0D, (0.72D - t) * 5.0D) : 1.0D;
+                if (!broken) {
+                    add(out, Items.IRON_BLOCK, 0.0D, 0.5D, 0.0D, 0.0D, 0.0D, 0.0D);
+                }
+                double gap = broken ? 0.55D + drift * 0.75D : 0.55D + slide * 0.75D;
+                add(out, Items.IRON_BLOCK, -gap, 0.5D, 0.0D, 0.0D, 0.0D, 0.0D);
+                add(out, Items.IRON_BLOCK, gap, 0.5D, 0.0D, 0.0D, 0.0D, 0.0D);
             }
             default -> {
                 // No script for this entry: leave the stage empty and let the screen fall back
