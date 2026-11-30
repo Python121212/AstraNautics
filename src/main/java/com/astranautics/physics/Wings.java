@@ -2,52 +2,47 @@ package com.astranautics.physics;
 
 import com.astranautics.config.AstraConfig;
 import org.joml.Matrix3d;
-import org.joml.Quaterniond;
 import org.joml.Vector3d;
 
 import java.util.List;
 
 /**
- * Rotator blocks as wings.
+ * Rotator blocks as wings, modelled the way Create: Aeronautics models a symmetric sail.
  *
- * <p>A hull does not need a separate aerofoil block: a rotator is already an angle, a hinge
- * and a place on the deck. Once air flows over it, every rotator on the hull is treated as a
- * control surface:</p>
+ * <p>The reference implementation's rule is that a symmetric sail produces <em>no lift at a
+ * zero angle of attack</em>: it is a flat panel, and a flat panel in line with the airflow
+ * only drags. Tilt it, and the air pushes on one face - that is the force, and it is listed as
+ * "Drag" on their contraption diagram. This class is that rule, applied to every rotator on a
+ * hull:</p>
  *
  * <ul>
- *     <li><b>The dial is the attitude to fly at.</b> The surface's deflection is the shortest
- *     difference between where the hull is pointing and where the dial asks it to point,
- *     clamped to {@link #MAX_DEFLECTION}. That makes the rotator fly the hull to its angle
- *     instead of teleporting the hull there.</li>
- *     <li><b>A vertical panel ({@code PITCH}) lifts.</b> Its coefficient is
- *     {@code sin(2 * incidence)}, with a small incidence built in so a level wing still
- *     carries the hull along instead of dropping like a stone.</li>
- *     <li><b>A horizontal panel ({@code YAW}) is a fin.</b> It pushes the hull sideways and
- *     yaws it, and it lifts nothing.</li>
- *     <li><b>Authority grows with airspeed and with the lever arm.</b> A control force is put
- *     on the panel itself, perpendicular to the arm from the centre of mass, so a rudder at
- *     the stern turns the hull and the same block on the axis of rotation does nothing. It is
- *     also why a long hull answers the stick more sharply than a cube.</li>
+ *     <li><b>The panel</b> is a one block square fixed to the hull and hinged by its dial: a
+ *     {@code PITCH} rotator is the horizontal panel (it tilts fore and aft), a {@code YAW}
+ *     rotator is the vertical fin (it swings left and right).</li>
+ *     <li><b>The angle of attack</b> is the angle between the panel and the air flowing over
+ *     it - the hull's own attitude plus the dial. Nothing is assumed: a hull flying level with
+ *     its dials at zero gets exactly nothing from its wings, because a flat plate in line with
+ *     the flow is a flat plate.</li>
+ *     <li><b>The force</b> is {@code q * A * sin(2 * alpha)} across the flow, plus a little
+ *     drag along it, with {@code q = pressure * speed^2}. It is applied at the block, so a fin
+ *     behind the centre of mass weathervanes the hull and a panel above it rolls it.</li>
+ *     <li><b>No mass anywhere.</b> Forces are forces; weight is weight. That is what makes a
+ *     heavy hull behave like a heavy hull - the same wings lift less of it, and it needs more
+ *     wing, more speed, or a steeper attitude. Aeronautics gets the same behaviour from the
+ *     same place: their formulas have no mass term either.</li>
  * </ul>
- *
- * <p>Everything is speed squared: below {@link #MIN_SPEED} no air flows over anything, so a
- * parked hull behaves exactly as it did before wings existed.</p>
  */
 public final class Wings {
-    /** Largest deflection a surface is asked for, degrees. */
-    public static final double MAX_DEFLECTION = 30.0D;
+    /** Largest hinge angle the dial is read as, degrees. */
+    public static final double MAX_DEFLECTION = 60.0D;
     /** Surfaces past this are ignored; a hull is not meant to be a wall of hinges. */
     public static final int MAX_SURFACES = 64;
-    /** Below this speed (blocks/second) a surface stands in dead air. */
+    /** Below this speed (blocks/second) there is no airflow to speak of. */
     public static final double MIN_SPEED = 1.0D;
-    /** Incidence a level panel keeps, degrees: that is what makes a hull glide. */
-    public static final double BASE_INCIDENCE = 6.0D;
-    /** A panel this close to the axis of rotation cannot turn the hull. */
-    public static final double MIN_LEVER = 0.5D;
-    /** Fastest one tick of wing lift may add to the hull's speed, blocks/second. */
-    public static final double MAX_LIFT_DELTA_V = 1.5D;
+    /** Drag of a panel edge-on to the flow, as a coefficient at zero angle of attack. */
+    public static final double PARASITE_DRAG = 0.08D;
     /** One tick, in seconds, matching the solver. */
-    private static final double TICK_SECONDS = 0.05D;
+    public static final double TICK_SECONDS = 0.05D;
 
     /** Control input bits, shared by the rider's client and the server. */
     public static final int UP = 1;
@@ -57,36 +52,68 @@ public final class Wings {
     public static final int ALL_BITS = UP | DOWN | LEFT | RIGHT;
 
     /** One rotator block, as far as the air is concerned. */
-    public record Surface(Rotators.Mode mode, double commandDegrees, Vector3d localCenter) {
+    public record Surface(Rotators.Mode mode, double dialDegrees, Vector3d localCenter) {
     }
 
     private Wings() {
     }
 
-    /** Signed deflection towards {@code commandDegrees}, clamped to {@link #MAX_DEFLECTION}. */
-    public static double deflection(Rotators.Mode mode, Quaterniond orientation, double commandDegrees) {
-        double current = Rotators.angleDegrees(mode, orientation);
-        double delta = Rotators.shortestDelta(current, commandDegrees);
+    /**
+     * How far the panel is hinged off the hull, in degrees.
+     *
+     * <p>The dial is a ring of 24 clicks, so it is read as an angle off neutral: 15 degrees is
+     * a click of up elevator, 345 is a click of down.</p>
+     */
+    public static double deflection(double dialDegrees) {
+        double delta = Rotators.shortestDelta(0.0D, dialDegrees);
         return Math.max(-MAX_DEFLECTION, Math.min(MAX_DEFLECTION, delta));
     }
 
-    /** Lift coefficient of a flat panel: zero at no incidence, stall past 45 degrees. */
-    public static double liftCoefficient(double incidenceDegrees) {
-        return Math.sin(2.0D * Math.toRadians(incidenceDegrees));
+    /**
+     * Lift coefficient of a flat panel: {@code sin(2a)} where {@code a} is the angle of attack.
+     * Zero when the panel is in line with the flow, {@code +-1} at 45 degrees, and past that
+     * the panel is stalled and pushing less and less.
+     */
+    public static double liftCoefficient(double sinAlpha) {
+        double clamped = Math.max(-1.0D, Math.min(1.0D, sinAlpha));
+        return 2.0D * clamped * Math.sqrt(Math.max(0.0D, 1.0D - clamped * clamped));
     }
 
-    /** A horizontal panel lifts; a vertical one only pushes sideways. */
+    /** Drag coefficient of the same panel: a little edge-on, a lot once it is broadside. */
+    public static double dragCoefficient(double sinAlpha) {
+        double clamped = Math.max(-1.0D, Math.min(1.0D, sinAlpha));
+        return PARASITE_DRAG + clamped * clamped;
+    }
+
+    /** A horizontal panel lifts; a vertical one pushes sideways. */
     public static boolean lifts(Rotators.Mode mode) {
         return mode == Rotators.Mode.PITCH;
     }
 
-    /** The world axis the mode's angle is measured about. */
-    public static void controlAxis(Rotators.Mode mode, Vector3d dest) {
-        if (mode == Rotators.Mode.YAW) {
-            dest.set(0.0D, 1.0D, 0.0D);
-        } else {
-            dest.set(1.0D, 0.0D, 0.0D);
-        }
+    /** Rotates {@code v} about a unit {@code axis} by {@code radians}, in place. */
+    public static void rotateAbout(Vector3d v, Vector3d axis, double radians) {
+        double cos = Math.cos(radians);
+        double sin = Math.sin(radians);
+        double dot = axis.dot(v);
+        double cx = axis.y * v.z - axis.z * v.y;
+        double cy = axis.z * v.x - axis.x * v.z;
+        double cz = axis.x * v.y - axis.y * v.x;
+        v.set(v.x * cos + cx * sin + axis.x * dot * (1.0D - cos),
+                v.y * cos + cy * sin + axis.y * dot * (1.0D - cos),
+                v.z * cos + cz * sin + axis.z * dot * (1.0D - cos));
+    }
+
+    /**
+     * The panel's normal in world space.
+     *
+     * @param dest up for a horizontal panel, right for a vertical one, hinged by the dial
+     */
+    public static void panelNormal(Rotators.Mode mode, double dialDegrees, Vector3d hullUp,
+                                   Vector3d hullRight, Vector3d dest) {
+        boolean fin = mode == Rotators.Mode.YAW;
+        Vector3d axis = fin ? hullUp : hullRight;
+        dest.set(fin ? hullRight : hullUp);
+        rotateAbout(dest, axis, Math.toRadians(deflection(dialDegrees)));
     }
 
     /** Applies one tick of wing forces using the live config. */
@@ -94,20 +121,20 @@ public final class Wings {
         if (!AstraConfig.ENABLE_WINGS.get()) {
             return;
         }
-        apply(body, surfaces, pressure, AstraConfig.WING_LIFT.get(), AstraConfig.WING_CONTROL.get());
+        apply(body, surfaces, pressure, AstraConfig.WING_LIFT.get(), AstraConfig.WING_DRAG.get());
     }
 
     /**
      * Applies one tick of wing forces.
      *
-     * @param body         hull to push
-     * @param surfaces     every rotator on the hull, in local coordinates
-     * @param pressure     air pressure at the hull (see {@link Aerodynamics#airPressure(double)})
-     * @param liftGain     lift per surface per unit of dynamic pressure
-     * @param controlGain  control force per surface per unit of dynamic pressure
+     * @param body      hull to push
+     * @param surfaces  every rotator on the hull, in local coordinates
+     * @param pressure  air pressure at the hull (see {@link Aerodynamics#airPressure(double)})
+     * @param liftGain  force per block per unit of dynamic pressure, across the flow
+     * @param dragGain  force per block per unit of dynamic pressure, along the flow
      */
     public static void apply(RigidBody body, List<Surface> surfaces, double pressure,
-                             double liftGain, double controlGain) {
+                             double liftGain, double dragGain) {
         if (surfaces.isEmpty() || body.isKinematic()) {
             return;
         }
@@ -115,33 +142,21 @@ public final class Wings {
         if (speed < MIN_SPEED) {
             return;
         }
-        double mass = body.getMass();
-        if (mass <= 1.0E-4D) {
-            return;
-        }
-        double dynamic = pressure * speed * speed;
-        if (dynamic <= 0.0D) {
+        double q = pressure * speed * speed;
+        if (q <= 0.0D) {
             return;
         }
 
         Matrix3d rotation = body.getRotationMatrix();
         Vector3d flow = new Vector3d(body.linearVelocity).div(speed);
         Vector3d up = rotation.transform(new Vector3d(0.0D, 1.0D, 0.0D));
-        // Lift acts across the flow, not along it: flatten the hull's up into that plane.
-        Vector3d liftDir = new Vector3d(up).sub(new Vector3d(flow).mul(up.dot(flow)));
-        double liftLength = liftDir.length();
-        if (liftLength > 1.0E-4D) {
-            liftDir.div(liftLength);
-        } else {
-            liftDir.zero();
-        }
+        Vector3d right = rotation.transform(new Vector3d(1.0D, 0.0D, 0.0D));
 
-        Vector3d lift = new Vector3d();
+        Vector3d normal = new Vector3d();
+        Vector3d perp = new Vector3d();
         Vector3d arm = new Vector3d();
-        Vector3d lever = new Vector3d();
-        Vector3d axis = new Vector3d();
-        Vector3d force = new Vector3d();
         Vector3d point = new Vector3d();
+        Vector3d impulse = new Vector3d();
 
         int used = 0;
         for (Surface surface : surfaces) {
@@ -149,42 +164,41 @@ public final class Wings {
                 break;
             }
             used++;
-            double deflection = deflection(surface.mode(), body.orientation, surface.commandDegrees());
-
-            if (Math.abs(deflection) >= 0.25D) {
-                controlAxis(surface.mode(), axis);
-                rotation.transform(arm.set(surface.localCenter()));
-                double along = arm.dot(axis);
-                lever.set(arm.x - axis.x * along, arm.y - axis.y * along, arm.z - axis.z * along);
-                double length = lever.length();
-                if (length > MIN_LEVER) {
-                    // A force perpendicular to the arm makes exactly the torque that turns the
-                    // hull towards the dial: r x (axis x r) = axis * |r|^2.
-                    force.set(axis).cross(lever).div(length);
-                    double magnitude = controlGain * dynamic
-                            * Math.sin(Math.toRadians(Math.abs(deflection)))
-                            * TICK_SECONDS * Math.signum(deflection);
-                    magnitude = Math.min(magnitude, mass * 0.25D);
-                    force.mul(magnitude);
-                    body.applyImpulseAt(force, point.set(arm).add(body.position));
-                }
+            panelNormal(surface.mode(), surface.dialDegrees(), up, right, normal);
+            double along = normal.dot(flow);
+            // Nose up means the flow meets the underside: the angle of attack is the angle
+            // between the panel's normal and the oncoming air, hence the sign flip.
+            double sinAlpha = Math.max(-1.0D, Math.min(1.0D, -along));
+            perp.set(normal).fma(-along, flow);
+            double length = perp.length();
+            if (length > 1.0E-4D) {
+                perp.div(length);
+            } else {
+                perp.zero();
             }
 
-            if (lifts(surface.mode()) && liftLength > 0.5D) {
-                double incidence = deflection + BASE_INCIDENCE;
-                lift.fma(liftGain * dynamic * liftCoefficient(incidence) * TICK_SECONDS, liftDir);
+            double lift = q * liftGain * liftCoefficient(sinAlpha);
+            double drag = q * dragGain * dragCoefficient(sinAlpha);
+            impulse.set(perp).mul(lift).fma(-drag, flow).mul(TICK_SECONDS);
+            if (impulse.lengthSquared() <= 0.0D) {
+                continue;
             }
+            rotation.transform(arm.set(surface.localCenter()));
+            body.applyImpulseAt(impulse, point.set(arm).add(body.position));
         }
+    }
 
-        if (lift.lengthSquared() > 0.0D) {
-            double limit = mass * MAX_LIFT_DELTA_V;
-            double length = lift.length();
-            if (length > limit) {
-                lift.mul(limit / length);
-            }
-            // At the centre of mass, so a wing carries the hull without spinning it: the
-            // steering is the control force's job.
-            body.applyImpulseAt(lift, body.position);
+    /**
+     * The most mass the wings could hold up at this speed, best angle of attack, in the same
+     * units as the hull's mass. Shown to the player so "it will not fly" becomes a number.
+     */
+    public static double liftMass(List<Surface> surfaces, double pressure, double speed,
+                                  double liftGain, double gravity) {
+        if (surfaces.isEmpty() || gravity <= 1.0E-6D || speed < MIN_SPEED) {
+            return 0.0D;
         }
+        int count = Math.min(surfaces.size(), MAX_SURFACES);
+        // sin(2a) peaks at 1 at 45 degrees of attack, so that is the ceiling.
+        return count * liftGain * pressure * speed * speed / gravity;
     }
 }

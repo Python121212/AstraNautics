@@ -1047,9 +1047,18 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
 
         int wingSurfaces = this.wings().size();
         if (wingSurfaces > 0) {
-            // Say what the wings are doing: how many there are, and how much air is over them.
+            // What the wings can hold up right now against what the hull weighs. This is the
+            // weight-to-output number: more blocks, more speed or less cargo, and it goes up.
+            double gravity = PhysicsParams.fromConfig().gravity;
+            double speed = this.body.linearVelocity.length();
+            double hold = Wings.liftMass(this.wings(), Aerodynamics.airPressure(this.body.position.y),
+                    speed, AstraConfig.WING_LIFT.get(), gravity);
+            double mass = this.body.getMass();
+            int percent = mass <= 1.0E-4D ? 0
+                    : (int) Math.round(Math.min(999.0D, hold / mass * 100.0D));
             player.displayClientMessage(Component.translatable("message.astranautics.ship.wings",
-                            wingSurfaces, String.format("%.1f", this.body.linearVelocity.length()))
+                            wingSurfaces, String.format("%.1f", speed), String.format("%.0f", hold),
+                            String.format("%.0f", mass), percent)
                     .withStyle(ChatFormatting.GRAY), false);
         }
 
@@ -1178,11 +1187,12 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
 
     /**
      * Steering. The rider's keys turn the rotator dials the same way the dial screen does, in
-     * 15 degree clicks, and the wings then fly the hull towards whatever the dial asks for.
+     * 15 degree clicks, and since a dial on a moving hull is the panel's hinge angle, that is
+     * the elevator and the rudder.
      *
-     * <p>Doing it that way keeps one meaning for the dial - "the attitude to fly at" - no
-     * matter whether redstone or a rider set it, and it survives the session because it lives
-     * in the block state like any other setting.</p>
+     * <p>Going through the block state keeps one path for every input: redstone, the dial
+     * screen and the keyboard all end up setting the same angle, and it is saved with the
+     * hull because it is a block state like any other.</p>
      */
     private void tickControl(ServerLevel level) {
         if (this.level().isClientSide) {
