@@ -19,6 +19,9 @@ public class ModItems {
     public static final RegistryObject<Item> BALLOON = ITEMS.register("balloon",
             () -> new BlockItem(ModBlocks.BALLOON.get(), new Item.Properties()));
 
+    public static final RegistryObject<Item> HOT_AIR_BURNER = ITEMS.register("hot_air_burner",
+            () -> new BlockItem(ModBlocks.HOT_AIR_BURNER.get(), new Item.Properties()));
+
     public static final RegistryObject<Item> PROPELLER = ITEMS.register("propeller",
             () -> new BlockItem(ModBlocks.PROPELLER.get(), new Item.Properties()));
 

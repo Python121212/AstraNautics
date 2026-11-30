@@ -82,15 +82,19 @@ public final class HullRedstone {
      * for "this block is powered".
      */
     public static boolean powered(Map<BlockPos, Integer> strengths, BlockPos cell) {
-        if (strengths.getOrDefault(cell, 0) > 0) {
-            return true;
-        }
+        return strengthAt(strengths, cell) > 0;
+    }
+
+    /**
+     * The strength the cell is powered at: its own emitted power, or the strongest neighbour.
+     * Burners need the number, not just "on", because their fill scales with it.
+     */
+    public static int strengthAt(Map<BlockPos, Integer> strengths, BlockPos cell) {
+        int strength = strengths.getOrDefault(cell, 0);
         for (BlockPos next : neighbours(cell)) {
-            if (strengths.getOrDefault(next, 0) > 0) {
-                return true;
-            }
+            strength = Math.max(strength, strengths.getOrDefault(next, 0));
         }
-        return false;
+        return strength;
     }
 
     /** The six cells around {@code pos}. */

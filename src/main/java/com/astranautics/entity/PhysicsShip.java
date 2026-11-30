@@ -3,6 +3,7 @@ package com.astranautics.entity;
 import com.astranautics.AstraNautics;
 import com.astranautics.block.AnchorBlock;
 import com.astranautics.block.HookBlock;
+import com.astranautics.block.HotAirBurnerBlock;
 import com.astranautics.block.PhysicsSwitchBlock;
 import com.astranautics.block.PropellerBlock;
 import com.astranautics.block.RotatorBlock;
@@ -11,6 +12,7 @@ import com.astranautics.config.AstraConfig;
 import com.astranautics.physics.Aerodynamics;
 import com.astranautics.physics.ContactCache;
 import com.astranautics.physics.EngineFuel;
+import com.astranautics.physics.HotAir;
 import com.astranautics.physics.Rotators;
 import com.astranautics.physics.RpmSource;
 import com.astranautics.physics.PhysicsParams;
@@ -101,6 +103,8 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
      * is plenty; it used to be 20, which re-encoded every block 20 times per change.
      */
     private static final int STRUCTURE_SYNC_TICKS = 3;
+    /** One server tick in seconds, for the rates that are quoted per second. */
+    private static final double TICK_SECONDS = 0.05D;
 
     private ShipStructure structure;
     private boolean structureSyncPending;
@@ -469,6 +473,9 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         // Being carried: the hook sets the velocity, and everything below still runs, so the
         // hull collides with the world instead of floating through it.
         boolean carried = this.tickCarried(level);
+        // Heat the envelopes before anything asks how much lift there is, so a burner that was
+        // just powered can wake a sleeping hull.
+        this.tickHotAir(level);
 
         if (!carried && this.anchored) {
             // Welded to the world: no gravity, no sliding, no being shoved. The pose is the one
@@ -490,7 +497,7 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         if (!carried && this.sleeping) {
             if (this.enginesRunning()) {
                 this.wake();
-            } else if (Aerodynamics.liftsItself(this.body, this.structure)) {
+            } else if (Aerodynamics.liftsItself(this.body, this.structure, this.hotAir)) {
                 // Balloons hold up more than the hull weighs, so it must not stay frozen in
                 // place just because it happened to settle there.
                 this.wake();
@@ -504,7 +511,7 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         if (!carried) {
             // Lift, thrust, buoyancy and drag for this tick. Applied as impulses here, once,
             // so the substepped solver below sees them exactly once instead of per substep.
-            Aerodynamics.apply(level, this.body, this.structure, params, this.rpmSource);
+            Aerodynamics.apply(level, this.body, this.structure, params, this.rpmSource, this.hotAir);
             // Rotators are wings: air over the hull lifts it and turns it towards the angle
             // each dial asks for.
             Wings.apply(this.body, this.wings(), Aerodynamics.airPressure(this.body.position.y));
@@ -650,6 +657,10 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             }
         }
 
+        if (tag.contains("HotAir", Tag.TAG_DOUBLE)) {
+            this.hotAir = tag.getDouble("HotAir");
+        }
+
         if (tag.hasUUID("CarriedBy")) {
             this.carriedBy = tag.getUUID("CarriedBy");
         }
@@ -670,6 +681,7 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         if (this.structure != null) {
             tag.putString("Structure", ShipStructureCodec.encode(this.structure));
         }
+        tag.putDouble("HotAir", this.hotAir);
         if (this.carriedBy != null) {
             tag.putUUID("CarriedBy", this.carriedBy);
         }
@@ -1036,7 +1048,8 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
 
         // The numbers behind the physics, in the same spirit as a contraption diagram: what the
         // hull weighs, what holds it up, what pushes it, and how much air is inside the balloon.
-        Aerodynamics.Summary summary = Aerodynamics.summarise(this.body, this.structure, this.rpmSource);
+        Aerodynamics.Summary summary = Aerodynamics.summarise(this.body, this.structure,
+                this.rpmSource, this.hotAir);
         player.displayClientMessage(Component.translatable("message.astranautics.ship.forces",
                 String.format("%.1f", summary.weight()),
                 String.format("%.1f", summary.lift()),
@@ -1060,6 +1073,21 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
                             wingSurfaces, String.format("%.1f", speed), String.format("%.0f", hold),
                             String.format("%.0f", mass), percent)
                     .withStyle(ChatFormatting.GRAY), false);
+        }
+
+        int balloonVolume = this.structure.balloonVolume();
+        if (balloonVolume > 0 && AstraConfig.BALLOON_BURNER.get()) {
+            // How much of the balloon is actually full of hot air: the number that decides
+            // whether the ship rises, and the first thing to check when it does not.
+            player.displayClientMessage(Component.translatable("message.astranautics.ship.hot_air",
+                            String.format("%.0f", this.hotAir), balloonVolume,
+                            this.structure.burners().size())
+                    .withStyle(ChatFormatting.YELLOW), false);
+            if (this.hotAir <= 0.0D) {
+                player.displayClientMessage(
+                        Component.translatable("message.astranautics.ship.balloon_cold")
+                                .withStyle(ChatFormatting.RED), false);
+            }
         }
 
         if (AstraConfig.BALLOON_AIRTIGHT.get() && this.structure.balloonCount() > 0
@@ -1283,6 +1311,12 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         return true;
     }
 
+    /**
+     * Hot air in the envelopes, in cubic metres. A balloon only lifts the hot air a burner has
+     * put in it - see {@link com.astranautics.physics.HotAir}.
+     */
+    private double hotAir;
+
     /** The hull's rotators as wings, rebuilt only when the structure object changes. */
     private List<Wings.Surface> wings() {
         if (this.wingStructure == this.structure) {
@@ -1336,6 +1370,80 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             }
         }
         return null;
+    }
+
+    /**
+     * Fills the envelopes with hot air, the way a Create: Aeronautics burner does.
+     *
+     * <p>The burners on the hull each offer {@code maxVolume * signal / 15} cubic metres; what is
+     * actually filled is the smaller of that and the sealed volume, so a burner big enough to
+     * fill a 25 m3 balloon does so at a signal of 1. Heating is quick and cooling is slow, which
+     * is what gives a balloon its inertia. Two burners heat faster as well as higher.</p>
+     */
+    private void tickHotAir(ServerLevel level) {
+        if (this.structure == null) {
+            this.hotAir = 0.0D;
+            return;
+        }
+        if (!AstraConfig.BALLOON_AIRTIGHT.get() || !AstraConfig.BALLOON_BURNER.get()) {
+            // Legacy models: the envelope is taken as full, which is how balloons behaved before
+            // burners existed.
+            this.hotAir = AstraConfig.BALLOON_AIRTIGHT.get() ? this.structure.balloonVolume() : 0.0D;
+            return;
+        }
+        double ceiling = this.structure.balloonVolume();
+        if (ceiling <= 0.0D) {
+            this.hotAir = 0.0D;
+            return;
+        }
+
+        double capacity = 0.0D;
+        int active = 0;
+        Map<BlockPos, BlockState> voxels = null;
+        for (BlockPos cell : this.structure.burners()) {
+            BlockState state = this.structure.voxels().get(cell);
+            if (state == null) {
+                continue;
+            }
+            int signal = this.burnerSignal(level, cell);
+            if (signal > 0) {
+                capacity += HotAir.capacity(AstraConfig.BURNER_MAX_VOLUME.get(), signal);
+                active++;
+            }
+            boolean lit = signal > 0;
+            if (state.getValue(HotAirBurnerBlock.LIT) != lit) {
+                // Keep the flame (and the synced structure) in step with the signal.
+                if (voxels == null) {
+                    voxels = new LinkedHashMap<>(this.structure.voxels());
+                }
+                voxels.put(cell, state.setValue(HotAirBurnerBlock.LIT, lit));
+            }
+        }
+        if (voxels != null) {
+            this.applyVoxels(ShipStructure.of(voxels));
+        }
+
+        double target = Math.min(ceiling, capacity);
+        double rate = AstraConfig.HOT_AIR_FILL_RATE.get() * Math.max(1, active);
+        this.hotAir = HotAir.step(this.hotAir, target, rate,
+                AstraConfig.HOT_AIR_COOL_RATE.get(), TICK_SECONDS);
+    }
+
+    /**
+     * Redstone strength at a burner, 0 to 15. On-hull power counts at its own strength; a signal
+     * from outside the hull is read where the block would be and from the six cells around it,
+     * the same reach a lever next to a rotator has.
+     */
+    private int burnerSignal(ServerLevel level, BlockPos cell) {
+        int strength = this.structure == null ? 0 : this.structure.redstoneAt(cell);
+        Vector3d at = new Vector3d();
+        this.voxelWorldCenter(cell, at);
+        BlockPos pos = BlockPos.containing(at.x, at.y, at.z);
+        strength = Math.max(strength, level.getBestNeighborSignal(pos));
+        for (Direction direction : Direction.values()) {
+            strength = Math.max(strength, level.getBestNeighborSignal(pos.relative(direction)));
+        }
+        return strength;
     }
 
     /**

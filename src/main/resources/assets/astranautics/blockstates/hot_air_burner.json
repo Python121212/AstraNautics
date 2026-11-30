@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "lit=false": {
+      "model": "astranautics:block/hot_air_burner"
+    },
+    "lit=true": {
+      "model": "astranautics:block/hot_air_burner_lit"
+    }
+  }
+}

@@ -19,6 +19,10 @@ public class ModBlocks {
     public static final RegistryObject<Block> BALLOON =
             BLOCKS.register("balloon", BalloonBlock::new);
 
+    /** Heat for a balloon: a powered one fills the envelope above it with hot air. */
+    public static final RegistryObject<Block> HOT_AIR_BURNER =
+            BLOCKS.register("hot_air_burner", HotAirBurnerBlock::new);
+
     /** Thrust in a block: a powered one pushes the hull along its facing. */
     public static final RegistryObject<Block> PROPELLER =
             BLOCKS.register("propeller", PropellerBlock::new);
