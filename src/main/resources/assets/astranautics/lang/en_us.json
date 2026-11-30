@@ -61,13 +61,13 @@
   "block.astranautics.yaw_rotator": "Yaw Rotator",
   "block.astranautics.pitch_rotator": "Pitch Rotator",
   "rotator.astranautics.hint": "Click the ring to pick an angle (%s\u00b0 steps)",
-  "rotator.astranautics.signal": "Give it a redstone signal and the hull turns there - or flies there, once it is moving",
+  "rotator.astranautics.signal": "Redstone turns the dial; parked that aims the hull, moving it is the wing's hinge",
   "ponder.astranautics.yaw_rotator.title.0": "Turning the ship horizontally",
   "ponder.astranautics.yaw_rotator.body.0": "Bolt it on a hull and right-click it: a round dial opens. Pick an angle by clicking, then close the screen (arrow keys nudge by 15\u00b0).",
   "ponder.astranautics.yaw_rotator.title.1": "Making it turn",
-  "ponder.astranautics.yaw_rotator.body.1": "Put a lever or a wire against the outside of the block and give it a signal: the hull turns to the chosen angle at 90\u00b0 per second, and stops the moment the signal goes away. Once the hull is flying the block is a wing instead: it yaws the hull towards that angle, and the further it sits from the centre of mass the harder it bites.",
+  "ponder.astranautics.yaw_rotator.body.1": "Put a lever or a wire against the outside of the block and give it a signal: the hull turns to the chosen angle at 90\u00b0 per second, and stops the moment the signal goes away. Once the hull is flying the block is a vertical panel instead: a fin, which swings the nose back into the airflow the way a weathervane does - and the further it sits behind the centre of mass the harder it bites.",
   "ponder.astranautics.pitch_rotator.title.0": "Turning the ship vertically",
-  "ponder.astranautics.pitch_rotator.body.0": "Rotates the hull around the east-west axis: 0\u00b0 is level, 180\u00b0 is upside down. Right-click to open the dial and choose an angle. Air flowing over the hull also makes it a wing: it lifts the hull and pitches the nose towards the dial.",
+  "ponder.astranautics.pitch_rotator.body.0": "Rotates the hull around the east-west axis: 0\u00b0 is level, 180\u00b0 is upside down. Right-click to open the dial and choose an angle. On a moving hull the dial is the wing's hinge angle instead: a flat panel in line with the airflow lifts nothing, so you fly at an angle of attack, exactly like Create: Aeronautics' symmetric sails.",
   "ponder.astranautics.pitch_rotator.title.1": "Careful",
   "ponder.astranautics.pitch_rotator.body.1": "The hull turns in place around its centre of mass, so it will be pushed out of anything it grinds into. Leave room around it before you turn it. Sneak-right-click a hull to sit on it, then W/S and A/D turn these dials while you fly.",
   "block.astranautics.anchor": "Anchor Block",
@@ -95,6 +95,6 @@
   "ponder.astranautics.sail.body.0": "Place these touching a spinning propeller and they count as its sails. Thrust grows with the count to the power 1.5, top speed with the power 0.5.",
   "ponder.astranautics.sail.title.1": "Two is a full propeller",
   "ponder.astranautics.sail.body.1": "2 sails give the rated thrust (1.0); 0-1 still blow air at 0.35. 4 sails give 2.8, 9 give 9.5. Heavier hulls need more sails, up to 16.",
-  "message.astranautics.ship.riding": "Flying: W/S pitch, A/D turn, sneak to get off",
-  "message.astranautics.ship.wings": "Wings: %s rotator(s), %s m/s over them"
+  "message.astranautics.ship.riding": "Flying: W/S pitch, A/D yaw (turns the dials), sneak to get off",
+  "message.astranautics.ship.wings": "Wings: %s rotator(s) - at %s m/s they hold %s of your %s mass (%s%%)"
 }

@@ -56,7 +56,7 @@ public final class AstraConfig {
     /** Rotators also act as wings once air flows over them. */
     public static final ForgeConfigSpec.BooleanValue ENABLE_WINGS;
     public static final ForgeConfigSpec.DoubleValue WING_LIFT;
-    public static final ForgeConfigSpec.DoubleValue WING_CONTROL;
+    public static final ForgeConfigSpec.DoubleValue WING_DRAG;
     public static final ForgeConfigSpec.DoubleValue WING_TRIM_LIMIT;
     public static final ForgeConfigSpec.DoubleValue WING_TRIM_RATE;
     public static final ForgeConfigSpec.DoubleValue ROTATOR_SNAP_SPEED;
@@ -234,31 +234,35 @@ public final class AstraConfig {
                 .comment("Turning speed in degrees per second.")
                 .defineInRange("speed", 90.0D, 1.0D, 1440.0D);
         ROTATOR_SNAP_SPEED = builder
-                .comment("Below this speed (blocks/second) a powered rotator still turns the",
-                        "hull straight to its dial angle, the way a turntable does. Faster than",
-                        "this the wings take over and fly the hull towards the angle instead.")
+                .comment("Below this speed (blocks/second) a powered rotator turns the hull to",
+                        "its dial angle like a turntable, which is how you aim a parked ship.",
+                        "Faster than this the dial is the wing's hinge angle instead, and the",
+                        "air decides where the hull ends up.")
                 .defineInRange("snapSpeed", 1.5D, 0.0D, 100.0D);
         builder.pop();
 
         builder.push("wings");
         ENABLE_WINGS = builder
-                .comment("Rotator blocks are wings: air flowing over a hull makes every rotator",
-                        "on it lift and steer, with the dial angle as the attitude to fly at.",
-                        "Turn this off to get the old pure-turntable rotators back.")
+                .comment("Rotator blocks are wings, like Create: Aeronautics' symmetric sails:",
+                        "a flat panel at zero angle of attack lifts nothing, tilt it and the air",
+                        "pushes on it. Turn this off to get the old pure-turntable rotators.")
                 .define("enabled", true);
         WING_LIFT = builder
-                .comment("Lift per rotator per unit of dynamic pressure (pressure * speed^2).",
-                        "One block of wing roughly carries 50 mass units at 12 m/s.")
-                .defineInRange("lift", 0.55D, 0.0D, 20.0D);
-        WING_CONTROL = builder
-                .comment("Steering force per rotator per unit of dynamic pressure. Higher turns",
-                        "the hull towards the dial angle more sharply.")
-                .defineInRange("control", 0.9D, 0.0D, 20.0D);
+                .comment("Force across the flow per rotator per unit of dynamic pressure",
+                        "(pressure * speed^2). One block holds about 36 mass units at 20 m/s",
+                        "and 81 at 30 m/s, so a heavy hull needs more wings or more speed.")
+                .defineInRange("lift", 2.9D, 0.0D, 60.0D);
+        WING_DRAG = builder
+                .comment("Force along the flow per rotator per unit of dynamic pressure. This is",
+                        "what a panel broadside to the airflow costs.")
+                .defineInRange("drag", 0.15D, 0.0D, 20.0D);
         WING_TRIM_LIMIT = builder
-                .comment("How far the rider's keys may push the dial angle, in degrees.")
+                .comment("How far the rider's keys may turn a dial away from where it was set,",
+                        "in degrees. The dial is the panel's hinge angle, so this is the",
+                        "elevator / rudder throw available from the keyboard.")
                 .defineInRange("trimLimit", 45.0D, 0.0D, 180.0D);
         WING_TRIM_RATE = builder
-                .comment("Trim change per tick while a steering key is held, in degrees.")
+                .comment("Dial change per tick while a steering key is held, in degrees.")
                 .defineInRange("trimRate", 1.5D, 0.05D, 30.0D);
         builder.pop();
 
