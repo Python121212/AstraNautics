@@ -42,7 +42,7 @@ class ShipAssemblerTest {
         // south side. A separate slab on the north (front) side must stay in the world.
         Set<BlockPos> world = box(-2, 0, 1, 2, 1, 3);   // back side (south)
         world.addAll(box(-2, 0, -3, 2, 1, -1));        // front side (north)
-        world.add(p(0, 0, 0));                          // the switch itself
+        // The switch itself is added by the caller after the fill, so it is not part of the grid.
 
         Set<BlockPos> found = ShipAssembler.flood(
                 Set.of(p(0, 0, 1)), p(0, 0, 0), 16, 256,
