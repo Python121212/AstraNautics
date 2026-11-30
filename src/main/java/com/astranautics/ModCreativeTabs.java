@@ -24,6 +24,7 @@ public class ModCreativeTabs {
                     .displayItems((params, output) -> {
                         output.accept(ModItems.PHYSICS_SWITCH.get());
                         output.accept(ModItems.BALLOON.get());
+                        output.accept(ModItems.HOT_AIR_BURNER.get());
                         output.accept(ModItems.PROPELLER.get());
                         output.accept(ModItems.STEAM_ENGINE.get());
                         output.accept(ModItems.SHAFT.get());

@@ -609,6 +609,68 @@ def hook_top(lit: bool) -> Canvas:
     return canvas
 
 
+def burner_side(lit: bool) -> Canvas:
+    """The hot air burner: an iron firebox with a grate and, when lit, a flame."""
+    canvas = casing(83)
+    cdark, cd1, cmid, clight, chi = PALETTE["casing"]
+    sdark, sd1, smid, slight, shi = PALETTE["steel"]
+    edark, e1, e2, e3 = PALETTE["ember"]
+
+    plate(canvas, 1, 1, 14, 14, "steel")
+    # firebox door: a steel panel with the grate cut into it
+    canvas.rect(3, 4, 12, 12, sdark)
+    canvas.bevel(3, 4, 12, 12, smid, PALETTE["shadow"][0])
+    canvas.hline(3, 3, 12, shi)
+    for row in (0, 1, 2, 3):
+        y = 6 + row * 2
+        if lit and row % 2 == 0:
+            canvas.hline(y, 4, 11, e2)
+            canvas.hline(y + 1, 5, 10, e3)
+        else:
+            canvas.hline(y, 4, 11, PALETTE["shadow"][0])
+            canvas.hline(y + 1, 4, 11, sd1)
+    canvas.vline(3, 4, 12, slight)
+    canvas.vline(12, 4, 12, sdark)
+    # regulator knob for the volume ceiling, on the right of the door
+    canvas.disc(8.0, 2.0, 1.4, cmid)
+    canvas.disc(8.0, 2.0, 0.9, PALETTE["brass"][2])
+    canvas.put(7, 1, PALETTE["brass"][4])
+    if lit:
+        # heat haze licking up out of the grate
+        canvas.disc(8.0, 10.5, 1.6, e2)
+        canvas.put(8, 9, e3)
+        canvas.put(7, 11, e1)
+        canvas.put(9, 11, e1)
+    for (x, y) in ((1, 1), (13, 1), (1, 13), (13, 13)):
+        bolt(canvas, x, y)
+    return canvas
+
+
+def burner_top(lit: bool) -> Canvas:
+    """The mouth of the burner: a grate you can see the flame through."""
+    canvas = casing(89)
+    cdark, cd1, cmid, clight, chi = PALETTE["casing"]
+    sdark, sd1, smid, slight, shi = PALETTE["steel"]
+    edark, e1, e2, e3 = PALETTE["ember"]
+
+    plate(canvas, 1, 1, 14, 14, "steel")
+    canvas.rect(2, 2, 13, 13, PALETTE["shadow"][1])
+    if lit:
+        canvas.rect(3, 3, 12, 12, edark)
+        canvas.disc(8.0, 8.0, 4.0, e1)
+        canvas.disc(8.0, 8.0, 2.6, e2)
+        canvas.disc(8.0, 8.0, 1.2, e3)
+    else:
+        canvas.rect(3, 3, 12, 12, PALETTE["shadow"][0])
+    for i in range(4):                                   # grate bars
+        x = 4 + i * 3
+        canvas.vline(x, 2, 13, smid if not lit else e3)
+        canvas.vline(x + 1, 2, 13, sdark)
+    for (x, y) in ((1, 1), (13, 1), (1, 13), (13, 13)):
+        bolt(canvas, x, y)
+    return canvas
+
+
 def balloon() -> Canvas:
     canvas = Canvas(PALETTE["canvas"][3])
     d0, d1, mid, light, hi = PALETTE["canvas"]
@@ -724,6 +786,10 @@ TEXTURES = {
     "hook_side": hook_side,
     "hook_top": lambda: hook_top(False),
     "hook_top_lit": lambda: hook_top(True),
+    "hot_air_burner_side": lambda: burner_side(False),
+    "hot_air_burner_side_lit": lambda: burner_side(True),
+    "hot_air_burner_top": lambda: burner_top(False),
+    "hot_air_burner_top_lit": lambda: burner_top(True),
     "balloon": balloon,
     "sail": sail,
     "physics_switch_off": lambda: physics_switch(False),
@@ -734,6 +800,7 @@ TEXTURES = {
 PREVIEW = [
     "physics_switch_off", "physics_switch_on", "cogwheel_end", "flywheel_end",
     "steam_engine_side_lit", "propeller_front", "anchor_top_linked", "sail",
+    "hot_air_burner_side_lit", "hot_air_burner_top_lit",
 ]
 
 

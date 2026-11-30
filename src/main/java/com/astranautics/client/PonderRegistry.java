@@ -21,6 +21,7 @@ public final class PonderRegistry {
     static {
         register("physics_switch", ModItems.PHYSICS_SWITCH.get(), 2);
         register("balloon", ModItems.BALLOON.get(), 2);
+        register("hot_air_burner", ModItems.HOT_AIR_BURNER.get(), 2);
         register("propeller", ModItems.PROPELLER.get(), 2);
         register("steam_engine", ModItems.STEAM_ENGINE.get(), 2);
         register("shaft", ModItems.SHAFT.get(), 2);

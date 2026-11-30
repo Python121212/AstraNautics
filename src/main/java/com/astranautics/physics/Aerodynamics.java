@@ -105,11 +105,24 @@ public final class Aerodynamics {
      * </p>
      */
     public static double liftUnits(ShipStructure structure) {
+        return liftUnits(structure, structure == null ? 0.0D : structure.balloonVolume());
+    }
+
+    /**
+     * The same, for a hull whose envelopes hold {@code hotAir} cubic metres of hot air.
+     *
+     * <p>An envelope holds nothing up by itself: the lift is the <em>hot air</em> inside it, and
+     * there is only hot air where a burner has put it. That is Create: Aeronautics' model - the
+     * burner's signal sets how much of the balloon is filled, and a balloon with cold air just
+     * hangs there.</p>
+     */
+    public static double liftUnits(ShipStructure structure, double hotAir) {
         if (structure == null) {
             return 0.0D;
         }
         if (AstraConfig.BALLOON_AIRTIGHT.get()) {
-            return structure.balloonVolume() * AstraConfig.BALLOON_LIFT_PER_VOLUME.get();
+            return HotAir.lifting(structure.balloonVolume(), hotAir)
+                    * AstraConfig.BALLOON_LIFT_PER_VOLUME.get();
         }
         return structure.balloonCount() * AstraConfig.BALLOON_LIFT.get();
     }
@@ -119,10 +132,15 @@ public final class Aerodynamics {
      * i.e. it wants to rise.
      */
     public static boolean liftsItself(RigidBody body, ShipStructure structure) {
+        return liftsItself(body, structure, structure == null ? 0.0D : structure.balloonVolume());
+    }
+
+    /** The same question for a hull holding this much hot air. */
+    public static boolean liftsItself(RigidBody body, ShipStructure structure, double hotAir) {
         if (structure == null || structure.balloonCount() <= 0) {
             return false;
         }
-        double lift = liftUnits(structure) * airPressure(body.position.y);
+        double lift = liftUnits(structure, hotAir) * airPressure(body.position.y);
         return lift > body.getMass() * 1.02D;
     }
 
@@ -139,6 +157,12 @@ public final class Aerodynamics {
 
     /** What the hull weighs and what is acting on it, for the status readout. */
     public static Summary summarise(RigidBody body, ShipStructure structure, RpmSource rpm) {
+        return summarise(body, structure, rpm, structure == null ? 0.0D : structure.balloonVolume());
+    }
+
+    /** The same readout for a hull holding this much hot air. */
+    public static Summary summarise(RigidBody body, ShipStructure structure, RpmSource rpm,
+                                    double hotAir) {
         double pressure = airPressure(body.position.y);
         double thrust = 0.0D;
         if (structure != null) {
@@ -153,7 +177,7 @@ public final class Aerodynamics {
                         * Propellers.thrustFactor(thruster.sails) * factor;
             }
         }
-        return new Summary(body.getMass(), liftUnits(structure) * pressure, thrust);
+        return new Summary(body.getMass(), liftUnits(structure, hotAir) * pressure, thrust);
     }
 
     // ------------------------------------------------------------------ per tick
@@ -170,6 +194,13 @@ public final class Aerodynamics {
         apply(level, body, structure, params, RpmSource.NONE);
     }
 
+    /** The same, treating every envelope as full - the behaviour before burners existed. */
+    public static void apply(Level level, RigidBody body, ShipStructure structure, PhysicsParams params,
+                             RpmSource rpm) {
+        apply(level, body, structure, params, rpm,
+                structure == null ? 0.0D : structure.balloonVolume());
+    }
+
     /**
      * Applies one tick of aerodynamic impulses, with propellers boosted by the rotation their
      * drivetrain feeds them.
@@ -177,7 +208,7 @@ public final class Aerodynamics {
      * @param rpm where to read each engine's current speed from (see {@link RpmSource})
      */
     public static void apply(Level level, RigidBody body, ShipStructure structure, PhysicsParams params,
-                             RpmSource rpm) {
+                             RpmSource rpm, double hotAir) {
         if (!AstraConfig.ENABLE_AERODYNAMICS.get() || structure == null || body.isKinematic()) {
             return;
         }
@@ -191,7 +222,7 @@ public final class Aerodynamics {
         Vector3d world = new Vector3d();
         Vector3d impulse = new Vector3d();
 
-        applyBalloonLift(body, structure, params, pressure, rotation, world, impulse);
+        applyBalloonLift(body, structure, params, pressure, hotAir, rotation, world, impulse);
         applyThrust(body, structure, pressure, rotation, world, impulse, rpm);
 
         WaterContact water = measureWater(level, body, structure, rotation, world);
@@ -201,11 +232,12 @@ public final class Aerodynamics {
     }
 
     private static void applyBalloonLift(RigidBody body, ShipStructure structure, PhysicsParams params,
-                                         double pressure, Matrix3d rotation, Vector3d world, Vector3d impulse) {
+                                         double pressure, double hotAir, Matrix3d rotation,
+                                         Vector3d world, Vector3d impulse) {
         if (structure.balloonCount() <= 0) {
             return;
         }
-        double lift = liftUnits(structure) * params.gravity * pressure * TICK_SECONDS;
+        double lift = liftUnits(structure, hotAir) * params.gravity * pressure * TICK_SECONDS;
         if (lift <= MIN_IMPULSE) {
             return;
         }

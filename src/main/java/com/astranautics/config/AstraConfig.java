@@ -36,6 +36,10 @@ public final class AstraConfig {
     // Aerodynamics (lift, thrust, buoyancy, drag)
     public static final ForgeConfigSpec.BooleanValue ENABLE_AERODYNAMICS;
     public static final ForgeConfigSpec.DoubleValue BALLOON_LIFT;
+    public static final ForgeConfigSpec.BooleanValue BALLOON_BURNER;
+    public static final ForgeConfigSpec.DoubleValue BURNER_MAX_VOLUME;
+    public static final ForgeConfigSpec.DoubleValue HOT_AIR_FILL_RATE;
+    public static final ForgeConfigSpec.DoubleValue HOT_AIR_COOL_RATE;
     public static final ForgeConfigSpec.BooleanValue BALLOON_AIRTIGHT;
     public static final ForgeConfigSpec.DoubleValue BALLOON_LIFT_PER_VOLUME;
     public static final ForgeConfigSpec.DoubleValue PROPELLER_THRUST;
@@ -146,6 +150,28 @@ public final class AstraConfig {
                 .comment("Legacy: mass units one balloon BLOCK holds up, used only when",
                         "balloonAirtight is false.")
                 .defineInRange("balloonLift", 1.5D, 0.0D, 100.0D);
+        BALLOON_BURNER = builder
+                .comment("A balloon only lifts the hot air a burner has put into it, like",
+                        "Create: Aeronautics: an envelope on its own is a bag of cold air.",
+                        "Power a hot air burner (or several) and the envelopes fill up.",
+                        "Set this to false to treat every envelope as full, which is how",
+                        "balloons behaved before burners existed.")
+                .define("balloonBurner", true);
+        BURNER_MAX_VOLUME = builder
+                .comment("Largest volume one hot air burner can fill, in cubic metres.",
+                        "Create: Aeronautics allows 5 to 500 on the burner's own panel; this is",
+                        "the default, and the volume actually filled scales with the redstone",
+                        "signal strength: at 500 m3 a signal of 1 already fills a 25 m3",
+                        "balloon, exactly like theirs.")
+                .defineInRange("burnerMaxVolume", 500.0D, 5.0D, 500.0D);
+        HOT_AIR_FILL_RATE = builder
+                .comment("Cubic metres of hot air a burner adds per second (per burner: two",
+                        "burners heat twice as fast, as in Create: Aeronautics).")
+                .defineInRange("hotAirFillRate", 40.0D, 0.0D, 1000.0D);
+        HOT_AIR_COOL_RATE = builder
+                .comment("Cubic metres of hot air a balloon loses per second once the burners",
+                        "stop. Slower than heating, so a balloon coasts before it sinks.")
+                .defineInRange("hotAirCoolRate", 10.0D, 0.0D, 1000.0D);
         BALLOON_LIFT_PER_VOLUME = builder
                 .comment("Mass units one cubic metre of sealed hot air holds up at sea level.",
                         "A 5x5x5 envelope holds 27 m3, which lifts 54 mass units - about 45",

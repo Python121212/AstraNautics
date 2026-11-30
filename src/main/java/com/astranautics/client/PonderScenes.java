@@ -1,5 +1,7 @@
 package com.astranautics.client;
 
+import com.astranautics.block.HotAirBurnerBlock;
+import com.astranautics.block.ModBlocks;
 import com.astranautics.item.ModItems;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
@@ -49,6 +51,16 @@ final class PonderScenes {
                             Math.cos(angle) * BLADE, HUB + Math.sin(angle) * BLADE, -0.5D,
                             0.0D, 0.0D, spin);
                 }
+            }
+            // The burner under a balloon: fire, then the envelopes lift.
+            case "hot_air_burner" -> {
+                double lift = 0.5D - 0.5D * Math.cos(t * TAU);
+                boolean lit = t < 0.75D;
+                add(out, ModBlocks.HOT_AIR_BURNER.get().defaultBlockState()
+                        .setValue(HotAirBurnerBlock.LIT, lit), 0.0D, 0.5D, 0.0D, 0.0D, 0.0D, 0.0D);
+                add(out, ModItems.BALLOON.get(), -0.4D, 1.35D + lift * 0.45D, 0.0D, 0.0D, 0.0D, 0.0D);
+                add(out, ModItems.BALLOON.get(), 0.4D, 1.35D + (1.0D - lift) * 0.45D, 0.0D,
+                        0.0D, 0.0D, 0.0D);
             }
             // Two balloons taking turns to rise: lift, not thrust.
             case "balloon" -> {
@@ -129,6 +141,13 @@ final class PonderScenes {
     private static void add(List<Actor> out, Item item, double x, double y, double z,
                             double yaw, double pitch, double roll) {
         BlockState state = state(item);
+        if (state != null) {
+            out.add(new Actor(state, x, y, z, yaw, pitch, roll));
+        }
+    }
+
+    private static void add(List<Actor> out, BlockState state, double x, double y, double z,
+                            double yaw, double pitch, double roll) {
         if (state != null) {
             out.add(new Actor(state, x, y, z, yaw, pitch, roll));
         }

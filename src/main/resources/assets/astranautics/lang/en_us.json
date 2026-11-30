@@ -100,5 +100,12 @@
   "ponder.astranautics.ui.pondering": "Pondering about...",
   "ponder.astranautics.ui.prev": "Previous page",
   "ponder.astranautics.ui.replay": "Back to the first page",
-  "ponder.astranautics.ui.next": "Next page"
+  "ponder.astranautics.ui.next": "Next page",
+  "block.astranautics.hot_air_burner": "Hot Air Burner",
+  "message.astranautics.ship.hot_air": "Hot air: %s of %s m3 (%s burner(s))",
+  "message.astranautics.ship.balloon_cold": "The envelopes are full of cold air: power a hot air burner underneath",
+  "ponder.astranautics.hot_air_burner.title.0": "Heating a balloon",
+  "ponder.astranautics.hot_air_burner.body.0": "Bolt this under the envelope and give it a redstone signal: it fills the air sealed inside with hot air, and **that** is what lifts the ship. The envelope on its own is a bag of cold air.",
+  "ponder.astranautics.hot_air_burner.title.1": "How much lift",
+  "ponder.astranautics.hot_air_burner.body.1": "The signal strength sets how much it fills: 500 m3 at signal 1 already fills a 25 m3 balloon. Two burners heat the same balloon faster. No fuel is needed, and cold air drains away slowly once the signal stops."
 }

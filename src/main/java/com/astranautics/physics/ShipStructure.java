@@ -4,6 +4,7 @@ import com.astranautics.block.AnchorBlock;
 import com.astranautics.block.BalloonBlock;
 import com.astranautics.block.CogwheelBlock;
 import com.astranautics.block.FlywheelBlock;
+import com.astranautics.block.HotAirBurnerBlock;
 import com.astranautics.block.PropellerBlock;
 import com.astranautics.block.SailBlock;
 import com.astranautics.block.RotatorBlock;
@@ -62,6 +63,8 @@ public final class ShipStructure implements VoxelBody {
     private final Map<BlockPos, Integer> redstone;
     /** Anchor blocks: a non-empty list means "this hull is welded to the world". */
     private final List<BlockPos> anchors;
+    /** Hot air burners bolted to the hull, one entry per block. */
+    private final List<BlockPos> burners;
 
     /** A powered propeller: where it sits (local, relative to the centre of mass) and which
      * way it pushes (also local, so the world direction follows the hull's rotation). */
@@ -97,7 +100,7 @@ public final class ShipStructure implements VoxelBody {
                           int enclosedVolume, int balloonVolume, int sailTotal,
                           List<BlockPos> engines, int flywheels,
                           List<RotatorSource> rotators, Map<BlockPos, Integer> redstone,
-                          List<BlockPos> anchors) {
+                          List<BlockPos> anchors, List<BlockPos> burners) {
         this.voxels = Collections.unmodifiableMap(voxels);
         this.collisionBoxes = Collections.unmodifiableMap(collisionBoxes);
         this.mass = mass;
@@ -116,6 +119,7 @@ public final class ShipStructure implements VoxelBody {
         this.rotators = Collections.unmodifiableList(rotators);
         this.redstone = Collections.unmodifiableMap(redstone);
         this.anchors = Collections.unmodifiableList(anchors);
+        this.burners = Collections.unmodifiableList(burners);
     }
 
     public static ShipStructure of(Map<BlockPos, BlockState> voxels) {
@@ -191,12 +195,16 @@ public final class ShipStructure implements VoxelBody {
 
         Map<BlockPos, HullRedstone.Kind> redstoneKinds = new LinkedHashMap<>();
         List<BlockPos> anchors = new ArrayList<>();
+        List<BlockPos> burners = new ArrayList<>();
         List<RotatorSource> rotators = new ArrayList<>();
         for (Map.Entry<BlockPos, BlockState> entry : voxels.entrySet()) {
             BlockPos pos = entry.getKey();
             BlockState state = entry.getValue();
             if (state.getBlock() instanceof AnchorBlock) {
                 anchors.add(pos);
+            }
+            if (state.getBlock() instanceof HotAirBurnerBlock) {
+                burners.add(pos);
             }
             HullRedstone.Kind kind = redstoneKindOf(state);
             if (kind != HullRedstone.Kind.OTHER) {
@@ -248,7 +256,7 @@ public final class ShipStructure implements VoxelBody {
                 HullVolume.enclosedCells(voxels.keySet()),
                 HullVolume.enclosedAirCells(voxels.keySet(), balloons), sailTotal,
                 drivetrain.engines(), drivetrain.flywheels(),
-                rotators, redstone, anchors);
+                rotators, redstone, anchors, burners);
     }
 
     /**
@@ -399,6 +407,16 @@ public final class ShipStructure implements VoxelBody {
      */
     public boolean poweredAt(BlockPos cell) {
         return !this.redstone.isEmpty() && HullRedstone.powered(this.redstone, cell);
+    }
+
+    /** Hot air burners bolted to the hull. */
+    public List<BlockPos> burners() {
+        return this.burners;
+    }
+
+    /** Redstone strength at a hull cell, 0 to 15, counting power that lives on the hull. */
+    public int redstoneAt(BlockPos cell) {
+        return this.redstone.isEmpty() ? 0 : HullRedstone.strengthAt(this.redstone, cell);
     }
 
     /** Rotator blocks of the hull, with the angle each one is set to. */
