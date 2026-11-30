@@ -1,0 +1,12 @@
+{
+  "parent": "minecraft:block/cube",
+  "textures": {
+    "particle": "astranautics:block/physics_switch_side",
+    "north": "astranautics:block/physics_switch_off",
+    "south": "astranautics:block/physics_switch_back",
+    "east": "astranautics:block/physics_switch_side",
+    "west": "astranautics:block/physics_switch_side",
+    "up": "astranautics:block/physics_switch_side",
+    "down": "astranautics:block/physics_switch_side"
+  }
+}

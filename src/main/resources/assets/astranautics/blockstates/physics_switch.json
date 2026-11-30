@@ -1,6 +1,40 @@
 {
   "variants": {
-    "enabled=false": { "model": "astranautics:block/physics_switch_off" },
-    "enabled=true": { "model": "astranautics:block/physics_switch_on" }
+    "facing=north,enabled=false": {
+      "model": "astranautics:block/physics_switch_off_north"
+    },
+    "facing=north,enabled=true": {
+      "model": "astranautics:block/physics_switch_on_north"
+    },
+    "facing=south,enabled=false": {
+      "model": "astranautics:block/physics_switch_off_south"
+    },
+    "facing=south,enabled=true": {
+      "model": "astranautics:block/physics_switch_on_south"
+    },
+    "facing=east,enabled=false": {
+      "model": "astranautics:block/physics_switch_off_east"
+    },
+    "facing=east,enabled=true": {
+      "model": "astranautics:block/physics_switch_on_east"
+    },
+    "facing=west,enabled=false": {
+      "model": "astranautics:block/physics_switch_off_west"
+    },
+    "facing=west,enabled=true": {
+      "model": "astranautics:block/physics_switch_on_west"
+    },
+    "facing=up,enabled=false": {
+      "model": "astranautics:block/physics_switch_off_up"
+    },
+    "facing=up,enabled=true": {
+      "model": "astranautics:block/physics_switch_on_up"
+    },
+    "facing=down,enabled=false": {
+      "model": "astranautics:block/physics_switch_off_down"
+    },
+    "facing=down,enabled=true": {
+      "model": "astranautics:block/physics_switch_on_down"
+    }
   }
 }

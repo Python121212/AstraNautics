@@ -83,8 +83,9 @@ public final class AstraCommands {
                 shipInfo = switchEntity.getShipId() == null ? "none" : switchEntity.getShipId().toString().substring(0, 8);
                 lastBlocks = switchEntity.getLastBlockCount();
             }
+            net.minecraft.core.Direction front = state.getValue(PhysicsSwitchBlock.FACING);
             int preview = enabled && "none".equals(shipInfo)
-                    ? ShipAssembler.preview(level, pos, radius, maxBlocks) : -1;
+                    ? ShipAssembler.preview(level, pos, front, radius, maxBlocks) : -1;
 
             String text = "  switch " + pos.toShortString() + " enabled=" + enabled
                     + " ship=" + shipInfo

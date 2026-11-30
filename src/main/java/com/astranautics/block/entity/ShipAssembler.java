@@ -30,6 +30,12 @@ import java.util.Set;
  * Detaches a connected blob of blocks around a physics assembler and turns it into
  * a {@link PhysicsShip}.
  *
+ * <p>Only the blocks behind the switch join: the switch has a front (the lever face the player
+ * looks at) and a back (the face it was placed against), and the flood fill starts at the back
+ * neighbour alone. That is what Create: Aeronautics' physics assembler does with "itself and the
+ * block directly below itself", and it means two separate structures that merely stand side by
+ * side end up as two ships instead of one.</p>
+ *
  * <p>Every block is allowed into a structure, including creative-only blocks such
  * as bedrock and blocks with a block entity (chest, command block, ...). Only air,
  * blocks without a collision shape (flowers, torches, fluids) and the mod's own
@@ -45,6 +51,8 @@ public final class ShipAssembler {
         NONE,
         OK,
         EMPTY,
+        /** Nothing to attach to on the switch's back face. */
+        NO_BACK,
         NO_ENTITY,
         SPAWN_REFUSED,
         EXCEPTION
@@ -68,6 +76,7 @@ public final class ShipAssembler {
                 case OK -> Component.translatable(
                         "message.astranautics.physics_switch.assembled", this.blocks);
                 case EMPTY -> Component.translatable("message.astranautics.reason.empty", this.arg);
+                case NO_BACK -> Component.translatable("message.astranautics.reason.no_back");
                 case NO_ENTITY -> Component.translatable("message.astranautics.reason.no_entity");
                 case SPAWN_REFUSED -> Component.translatable("message.astranautics.reason.spawn_refused");
                 case EXCEPTION -> Component.translatable("message.astranautics.reason.exception", this.detail);
@@ -82,9 +91,25 @@ public final class ShipAssembler {
     }
 
     public static Result assemble(ServerLevel level, BlockPos switchPos, int radius, int maxBlocks) {
+        return assemble(level, switchPos, Direction.NORTH, radius, maxBlocks);
+    }
+
+    /**
+     * Assembles the blocks hanging off the switch's back face.
+     *
+     * @param front the lever face; the hull is on its opposite
+     */
+    public static Result assemble(ServerLevel level, BlockPos switchPos, Direction front,
+                                  int radius, int maxBlocks) {
+        BlockPos backPos = switchPos.relative(front.getOpposite());
+        if (!isAssemblable(level, backPos)) {
+            return new Result(null, 0, Reason.NO_BACK, 0,
+                    "nothing with a collision shape on the back face (front = " + front + ")");
+        }
+
         Set<BlockPos> found;
         try {
-            found = floodFill(level, switchPos, radius, maxBlocks);
+            found = floodFill(level, switchPos, backPos, front, radius, maxBlocks);
         } catch (Exception exception) {
             AstraNautics.LOGGER.error("[astranautics] scanning the structure around {} failed", switchPos, exception);
             return exception(exception);
@@ -179,22 +204,75 @@ public final class ShipAssembler {
 
     /** How many blocks a structure would contain, without touching the world. */
     public static int preview(ServerLevel level, BlockPos switchPos, int radius, int maxBlocks) {
+        return preview(level, switchPos, Direction.NORTH, radius, maxBlocks);
+    }
+
+    /** Preview of {@link #assemble(ServerLevel, BlockPos, Direction, int, int)}. */
+    public static int preview(ServerLevel level, BlockPos switchPos, Direction front,
+                              int radius, int maxBlocks) {
+        BlockPos backPos = switchPos.relative(front.getOpposite());
+        if (!isAssemblable(level, backPos)) {
+            return 0;
+        }
         try {
-            return floodFill(level, switchPos, radius, maxBlocks).size();
+            return floodFill(level, switchPos, backPos, front, radius, maxBlocks).size();
         } catch (Exception exception) {
             AstraNautics.LOGGER.error("[astranautics] preview around {} failed", switchPos, exception);
             return 0;
         }
     }
 
-    private static Set<BlockPos> floodFill(ServerLevel level, BlockPos switchPos, int radius, int maxBlocks) {
-        Set<BlockPos> visited = new LinkedHashSet<>();
-        Deque<BlockPos> queue = new ArrayDeque<>();
-        double radiusSq = (double) radius * radius;
+    private static Set<BlockPos> floodFill(ServerLevel level, BlockPos switchPos, BlockPos backPos,
+                                           Direction front, int radius, int maxBlocks) {
+        Set<BlockPos> found = flood(Set.of(backPos), switchPos, radius, maxBlocks,
+                pos -> behind(switchPos, front, pos)
+                        && isAssemblable(level, pos)
+                        && !isForeignSwitch(level, pos, switchPos));
+        if (found.isEmpty()) {
+            return found;
+        }
+        // The switch itself is part of the structure: it is detached from the world together
+        // with the blocks, so nothing is left floating behind.
+        found.add(switchPos);
+        return found;
+    }
 
-        // The switch itself is part of the structure: it is detached from the world
-        // together with the blocks, so nothing is left floating behind.
-        queue.add(switchPos);
+    /**
+     * True when a cell is on the switch's back side: the plane of the switch itself and
+     * everything behind it. The lever face is the front, and nothing on that side ever becomes
+     * part of the hull, so a structure that wraps around the switch is cut at the switch.
+     */
+    static boolean behind(BlockPos switchPos, Direction front, BlockPos pos) {
+        Direction back = front.getOpposite();
+        int dx = pos.getX() - switchPos.getX();
+        int dy = pos.getY() - switchPos.getY();
+        int dz = pos.getZ() - switchPos.getZ();
+        return dx * back.getStepX() + dy * back.getStepY() + dz * back.getStepZ() >= 0;
+    }
+
+    /**
+     * Another switch never joins the hull: every hull carries the switch that built it, and
+     * swallowing the neighbour's would leave it pointing at a block that is no longer there.
+     */
+    private static boolean isForeignSwitch(ServerLevel level, BlockPos pos, BlockPos ownSwitch) {
+        return !pos.equals(ownSwitch)
+                && level.getBlockState(pos).getBlock() instanceof PhysicsSwitchBlock;
+    }
+
+    /**
+     * Face-connected flood fill, without a level: the caller decides which positions may be
+     * entered. Kept pure so the "only the back face joins" rule can be unit tested.
+     *
+     * <p>The seeds are <em>not</em> checked with {@code passable}: a caller that only knows the
+     * back neighbour has already established that it is part of the hull.</p>
+     *
+     * @param origin limits the search to {@code radius} blocks around this position
+     */
+    static Set<BlockPos> flood(Set<BlockPos> seeds, BlockPos origin, int radius, int maxBlocks,
+                               java.util.function.Predicate<BlockPos> passable) {
+        Set<BlockPos> visited = new LinkedHashSet<>();
+        Deque<BlockPos> queue = new ArrayDeque<>(seeds);
+        double radiusSq = (double) radius * radius;
 
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         while (!queue.isEmpty() && visited.size() < maxBlocks) {
@@ -204,10 +282,10 @@ public final class ShipAssembler {
             }
             for (Direction direction : Direction.values()) {
                 cursor.setWithOffset(pos, direction);
-                if (visited.contains(cursor) || cursor.distSqr(switchPos) > radiusSq) {
+                if (visited.contains(cursor) || cursor.distSqr(origin) > radiusSq) {
                     continue;
                 }
-                if (isAssemblable(level, cursor)) {
+                if (passable.test(cursor)) {
                     // Copy: MutableBlockPos is reused for the next neighbour.
                     queue.add(cursor.immutable());
                 }

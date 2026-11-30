@@ -11,6 +11,7 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
+import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.BaseEntityBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.RenderShape;
@@ -21,7 +22,10 @@ import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
+import net.minecraft.world.level.block.state.properties.DirectionProperty;
 import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.phys.BlockHitResult;
 import org.jetbrains.annotations.Nullable;
@@ -29,12 +33,23 @@ import org.jetbrains.annotations.Nullable;
 /**
  * The physics switch - the single control block of the mod.
  *
- * <p>Right-clicking it detaches every block connected to it into one rigid body
+ * <p>Right-clicking it detaches the blocks connected to its <b>back</b> into one rigid body
  * (a {@code PhysicsShip}); right-clicking it again puts the blocks back.
  * Shift + right-click prints the current state without toggling.</p>
+ *
+ * <p>The switch has a front and a back, the way Create: Aeronautics' physics assembler only
+ * takes itself and the block it is attached to: the <b>front</b> is the lever face the player
+ * looks at, and the <b>back</b> is the face it was placed against. Only blocks reachable from
+ * the back face join the hull, so two structures standing next to each other can be assembled
+ * into two ships instead of being swallowed by one flood fill.</p>
+ *
+ * <p>Placing the switch on a face makes that face the back: the face beyond the crosshair, as
+ * seen from the player, is the attachment side.</p>
  */
 public class PhysicsSwitchBlock extends BaseEntityBlock {
     public static final BooleanProperty ENABLED = BooleanProperty.create("enabled");
+    /** The direction the lever face points at: the player's side. The hull is on the opposite face. */
+    public static final DirectionProperty FACING = BlockStateProperties.FACING;
 
     public PhysicsSwitchBlock() {
         super(BlockBehaviour.Properties.of()
@@ -42,12 +57,26 @@ public class PhysicsSwitchBlock extends BaseEntityBlock {
                 .strength(2.0F, 6.0F)
                 .sound(SoundType.METAL)
                 .lightLevel(state -> state.getValue(ENABLED) ? 7 : 0));
-        this.registerDefaultState(this.stateDefinition.any().setValue(ENABLED, Boolean.FALSE));
+        this.registerDefaultState(this.stateDefinition.any()
+                .setValue(ENABLED, Boolean.FALSE)
+                .setValue(FACING, Direction.NORTH));
     }
 
     @Override
     protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
-        builder.add(ENABLED);
+        builder.add(ENABLED, FACING);
+    }
+
+    /** The lever face points back at the player: the clicked face becomes the back. */
+    @Override
+    public BlockState getStateForPlacement(BlockPlaceContext context) {
+        Direction front = context.getClickedFace().getOpposite();
+        return this.defaultBlockState().setValue(FACING, front);
+    }
+
+    /** The face the hull hangs on: the opposite of the lever face. */
+    public static Direction back(Direction front) {
+        return front.getOpposite();
     }
 
     @Override
