@@ -96,5 +96,9 @@
   "ponder.astranautics.sail.title.1": "Two is a full propeller",
   "ponder.astranautics.sail.body.1": "2 sails give the rated thrust (1.0); 0-1 still blow air at 0.35. 4 sails give 2.8, 9 give 9.5. Heavier hulls need more sails, up to 16.",
   "message.astranautics.ship.riding": "Flying: W/S pitch, A/D yaw (turns the dials), sneak to get off",
-  "message.astranautics.ship.wings": "Wings: %s rotator(s) - at %s m/s they hold %s of your %s mass (%s%%)"
+  "message.astranautics.ship.wings": "Wings: %s rotator(s) - at %s m/s they hold %s of your %s mass (%s%%)",
+  "ponder.astranautics.ui.pondering": "Pondering about...",
+  "ponder.astranautics.ui.prev": "Previous page",
+  "ponder.astranautics.ui.replay": "Back to the first page",
+  "ponder.astranautics.ui.next": "Next page"
 }
