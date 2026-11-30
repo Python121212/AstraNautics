@@ -12,10 +12,8 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.FormattedCharSequence;
-import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.block.state.BlockState;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
@@ -30,8 +28,10 @@ import java.util.Map;
  *     <li><b>Top left</b>: the chapter icon and, under a small "Pondering about...", the name of
  *     the block being explained.</li>
  *     <li><b>Left rail</b>: every block that has a ponder, as icons; click one to jump to it.</li>
- *     <li><b>Stage</b>: a checkered platform with the block sitting on it and turning slowly, and
- *     the page's text floating beside it the way Create floats storyboard text over a scene.</li>
+ *     <li><b>Stage</b>: a checkered platform on which the entry acts out its own loop - the
+ *     propeller turning with sails for blades, the anchor dropping and stopping the shaft, and so
+ *     on - with the page's text floating beside it the way Create floats storyboard text over a
+ *     scene.</li>
  *     <li><b>Bottom</b>: a progress bar and three buttons - previous page, replay from the first
  *     page, next page.</li>
  * </ul>
@@ -79,6 +79,8 @@ public class PonderScreen extends Screen {
     private Component heading;
     private ItemStack stack;
     private int page;
+    /** When the current loop started, so replay can send it back to its first frame. */
+    private long startedAt = System.currentTimeMillis();
 
     /** Scratch for the tile boundaries of one scanline, reused every frame. */
     private final int[] cuts = new int[CHECKER * 2];
@@ -105,12 +107,14 @@ public class PonderScreen extends Screen {
         this.renderBackground(graphics);
         graphics.fill(0, 0, this.width, this.height, DIM);
 
-        // A scene needs a stage: the platform sits low and wide, the controls live under it.
-        int halfW = Math.max(52, Math.min(120, this.width / 6));
+        // A scene needs a stage: the platform is about four and a half blocks across, so a
+        // contraption of a few blocks fits on it, and the controls live under it.
+        int halfW = Math.max(60, Math.min(180, this.width / 4));
         int halfH = halfW / 2;
-        int slab = Math.max(6, halfH / 4);
+        int slab = Math.max(8, halfH / 4);
         int centerX = this.width / 2;
         int platformY = this.height - 55 - halfH - slab;
+        float unit = halfW * 0.44F;
 
         this.railHits.clear();
         this.railItems.clear();
@@ -119,7 +123,7 @@ public class PonderScreen extends Screen {
         this.renderHeader(graphics);
         this.renderRail(graphics, mouseX, mouseY);
         this.renderPlatform(graphics, centerX, platformY, halfW, halfH, slab);
-        this.renderModel(graphics, centerX, platformY, Math.max(30.0F, Math.min(96.0F, halfW * 0.8F)));
+        this.renderScene(graphics, centerX, platformY, unit);
         // The text hangs just above the platform's top point, beside the block, the way a
         // ponder floats its storyboard text next to the contraption.
         this.renderCaption(graphics, centerX + halfW - 18, platformY - halfH - 8);
@@ -265,13 +269,21 @@ public class PonderScreen extends Screen {
         }
     }
 
-    /** The item as a turning 3D block, standing on the platform. */
-    private void renderModel(GuiGraphics graphics, int cx, int cy, float size) {
-        // A soft shadow keeps the block from looking pasted on.
-        this.diamond(graphics, cx, cy - 1, (int) (size * 0.42F), Math.max(3, (int) (size * 0.2F)), SHADOW);
+    /**
+     * Plays one frame of the entry's loop on the platform.
+     *
+     * <p>The camera is fixed at a three quarter view and every block of the scene is drawn with
+     * the block renderer, so what the player sees is the real model, animated the way the block
+     * is meant to be used.</p>
+     */
+    private void renderScene(GuiGraphics graphics, int cx, int cy, float size) {
+        // A soft shadow under the contraption keeps it from looking pasted on.
+        this.diamond(graphics, cx, cy - 1, (int) (size * 1.45F), Math.max(3, (int) (size * 0.72F)), SHADOW);
 
-        BlockState state = this.previewState();
-        if (state == null) {
+        long elapsed = Math.max(0L, System.currentTimeMillis() - this.startedAt);
+        float phase = (elapsed % PonderScenes.CYCLE_MS) / (float) PonderScenes.CYCLE_MS;
+        List<PonderScenes.Actor> actors = PonderScenes.actors(this.entry.itemId(), phase);
+        if (actors.isEmpty()) {
             graphics.pose().pushPose();
             graphics.pose().translate(cx - size / 2.0F, cy - size - size / 4.0F, 150.0F);
             graphics.pose().scale(size / 16.0F, size / 16.0F, 1.0F);
@@ -280,17 +292,30 @@ public class PonderScreen extends Screen {
             return;
         }
 
-        float angle = (System.currentTimeMillis() % 16000L) / 16000.0F * 360.0F;
         RenderSystem.enableDepthTest();
         RenderSystem.disableCull();
         graphics.pose().pushPose();
-        graphics.pose().translate(cx, cy - size * 0.30F, 200.0F);
+        graphics.pose().translate(cx, cy, 200.0F);
         graphics.pose().scale(size, -size, size);
-        graphics.pose().mulPose(Axis.XP.rotationDegrees(28.0F));
-        graphics.pose().mulPose(Axis.YP.rotationDegrees(angle));
-        graphics.pose().translate(-0.5F, -0.5F, -0.5F);
-        Minecraft.getInstance().getBlockRenderer().renderSingleBlock(state, graphics.pose(),
-                graphics.bufferSource(), 0xF000F0, OverlayTexture.NO_OVERLAY);
+        graphics.pose().mulPose(Axis.XP.rotationDegrees(26.0F));
+        graphics.pose().mulPose(Axis.YP.rotationDegrees(-45.0F));
+        for (PonderScenes.Actor actor : actors) {
+            graphics.pose().pushPose();
+            graphics.pose().translate((float) actor.x(), (float) actor.y(), (float) actor.z());
+            if (actor.yaw() != 0.0D) {
+                graphics.pose().mulPose(Axis.YP.rotationDegrees((float) actor.yaw()));
+            }
+            if (actor.pitch() != 0.0D) {
+                graphics.pose().mulPose(Axis.XP.rotationDegrees((float) actor.pitch()));
+            }
+            if (actor.roll() != 0.0D) {
+                graphics.pose().mulPose(Axis.ZP.rotationDegrees((float) actor.roll()));
+            }
+            graphics.pose().translate(-0.5F, -0.5F, -0.5F);
+            Minecraft.getInstance().getBlockRenderer().renderSingleBlock(actor.state(), graphics.pose(),
+                    graphics.bufferSource(), 0xF000F0, OverlayTexture.NO_OVERLAY);
+            graphics.pose().popPose();
+        }
         graphics.flush();
         graphics.pose().popPose();
         RenderSystem.enableCull();
@@ -441,6 +466,7 @@ public class PonderScreen extends Screen {
         this.entry = other;
         this.stack = new ItemStack(item);
         this.page = 0;
+        this.startedAt = System.currentTimeMillis();
         this.heading = other.title();
         if (this.minecraft != null) {
             this.minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
@@ -449,6 +475,7 @@ public class PonderScreen extends Screen {
 
     private void restart() {
         this.page = 0;
+        this.startedAt = System.currentTimeMillis();
         if (this.minecraft != null) {
             this.minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
         }
@@ -497,13 +524,6 @@ public class PonderScreen extends Screen {
 
     private PonderEntry.Page currentPage() {
         return this.entry.pages().get(Math.min(this.page, this.entry.pageCount() - 1));
-    }
-
-    private BlockState previewState() {
-        if (this.stack.getItem() instanceof BlockItem blockItem) {
-            return blockItem.getBlock().defaultBlockState();
-        }
-        return null;
     }
 
     /**
