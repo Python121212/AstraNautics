@@ -53,7 +53,8 @@ class WingsTest {
         assertEquals(0.0D, Wings.liftCoefficient(0.0D), EPSILON);
         assertTrue(Wings.liftCoefficient(15.0D) > 0.4D);
         assertEquals(1.0D, Wings.liftCoefficient(45.0D), 1.0E-9D);
-        assertTrue(Wings.liftCoefficient(75.0D) < 0.0D, "past the stall the panel pushes the other way");
+        assertEquals(0.0D, Wings.liftCoefficient(90.0D), 1.0E-9D);
+        assertTrue(Wings.liftCoefficient(105.0D) < 0.0D, "past 90 degrees the panel pushes the other way");
     }
 
     @Test
