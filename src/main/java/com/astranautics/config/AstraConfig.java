@@ -53,6 +53,13 @@ public final class AstraConfig {
 
     public static final ForgeConfigSpec.BooleanValue ENABLE_ROTATORS;
     public static final ForgeConfigSpec.DoubleValue ROTATOR_SPEED;
+    /** Rotators also act as wings once air flows over them. */
+    public static final ForgeConfigSpec.BooleanValue ENABLE_WINGS;
+    public static final ForgeConfigSpec.DoubleValue WING_LIFT;
+    public static final ForgeConfigSpec.DoubleValue WING_CONTROL;
+    public static final ForgeConfigSpec.DoubleValue WING_TRIM_LIMIT;
+    public static final ForgeConfigSpec.DoubleValue WING_TRIM_RATE;
+    public static final ForgeConfigSpec.DoubleValue ROTATOR_SNAP_SPEED;
     public static final ForgeConfigSpec.DoubleValue MASS_SCALE;
 
     public static final ForgeConfigSpec.DoubleValue HOOK_MAX_MASS;
@@ -226,6 +233,33 @@ public final class AstraConfig {
         ROTATOR_SPEED = builder
                 .comment("Turning speed in degrees per second.")
                 .defineInRange("speed", 90.0D, 1.0D, 1440.0D);
+        ROTATOR_SNAP_SPEED = builder
+                .comment("Below this speed (blocks/second) a powered rotator still turns the",
+                        "hull straight to its dial angle, the way a turntable does. Faster than",
+                        "this the wings take over and fly the hull towards the angle instead.")
+                .defineInRange("snapSpeed", 1.5D, 0.0D, 100.0D);
+        builder.pop();
+
+        builder.push("wings");
+        ENABLE_WINGS = builder
+                .comment("Rotator blocks are wings: air flowing over a hull makes every rotator",
+                        "on it lift and steer, with the dial angle as the attitude to fly at.",
+                        "Turn this off to get the old pure-turntable rotators back.")
+                .define("enabled", true);
+        WING_LIFT = builder
+                .comment("Lift per rotator per unit of dynamic pressure (pressure * speed^2).",
+                        "One block of wing roughly carries 50 mass units at 12 m/s.")
+                .defineInRange("lift", 0.55D, 0.0D, 20.0D);
+        WING_CONTROL = builder
+                .comment("Steering force per rotator per unit of dynamic pressure. Higher turns",
+                        "the hull towards the dial angle more sharply.")
+                .defineInRange("control", 0.9D, 0.0D, 20.0D);
+        WING_TRIM_LIMIT = builder
+                .comment("How far the rider's keys may push the dial angle, in degrees.")
+                .defineInRange("trimLimit", 45.0D, 0.0D, 180.0D);
+        WING_TRIM_RATE = builder
+                .comment("Trim change per tick while a steering key is held, in degrees.")
+                .defineInRange("trimRate", 1.5D, 0.05D, 30.0D);
         builder.pop();
 
         SPEC = builder.build();

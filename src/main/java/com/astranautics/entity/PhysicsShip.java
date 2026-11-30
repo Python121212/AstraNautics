@@ -21,6 +21,7 @@ import com.astranautics.physics.ShipStructureCodec;
 import com.astranautics.physics.ShipWorld;
 import com.astranautics.physics.VoxelMining;
 import com.astranautics.physics.VoxelSpatialIndex;
+import com.astranautics.physics.Wings;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -65,8 +66,10 @@ import org.joml.Matrix3d;
 import org.joml.Quaterniond;
 import org.joml.Vector3d;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -121,6 +124,21 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
      * and are mirrored into {@link #blockEntities} for saving.
      */
     private final Map<BlockPos, EngineState> engines = new LinkedHashMap<>();
+    /**
+     * The hull's rotators, seen as wings. Rebuilt whenever the structure object changes, so
+     * the per-tick cost is a walk over the surfaces that are already there.
+     */
+    private final List<Wings.Surface> wings = new ArrayList<>();
+    @Nullable
+    private ShipStructure wingStructure;
+    /** Steering keys from the rider, and how many ticks the last packet still counts for. */
+    private int controlBits;
+    private int controlTicks;
+    /** Degrees of dial turn collected from the keys, not yet worth a 15 degree step. */
+    private double yawSteer;
+    private double pitchSteer;
+    /** Tick the rider sat down on, so a sneak-to-mount is not read as sneak-to-leave. */
+    private int mountedTick = Integer.MIN_VALUE / 2;
     /** Advances every engine towards its throttle setting once per tick. */
     private final RpmSource rpmSource = cell -> {
         EngineState state = this.engines.get(cell);
@@ -444,6 +462,8 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         }
 
         this.tickEngines(level);
+        this.tickControl(level);
+        this.positionRiders();
         this.tickRotators(level);
 
         // Being carried: the hook sets the velocity, and everything below still runs, so the
@@ -485,6 +505,9 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             // Lift, thrust, buoyancy and drag for this tick. Applied as impulses here, once,
             // so the substepped solver below sees them exactly once instead of per substep.
             Aerodynamics.apply(level, this.body, this.structure, params, this.rpmSource);
+            // Rotators are wings: air over the hull lifts it and turns it towards the angle
+            // each dial asks for.
+            Wings.apply(this.body, this.wings(), Aerodynamics.airPressure(this.body.position.y));
         }
 
         // Adaptive substepping: fast ships get more substeps so they cannot tunnel
@@ -855,6 +878,20 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             return InteractionResult.CONSUME;
         }
 
+        // Sneak with an empty hand: sit down and fly it. The wings take the rider's keys,
+        // so this is the only way in.
+        if (hit != null && stack.isEmpty() && player.isShiftKeyDown()
+                && AstraConfig.ENABLE_WINGS.get()) {
+            if (this.getPassengers().isEmpty()) {
+                player.startRiding(this);
+                this.mountedTick = this.tickCount;
+                this.wake();
+                player.displayClientMessage(Component.translatable("message.astranautics.ship.riding")
+                        .withStyle(ChatFormatting.AQUA), true);
+            }
+            return InteractionResult.CONSUME;
+        }
+
         // Anything we do not handle is passed on: another mod's wrench or tool must still
         // work when it is pointed at a hull. Only an empty hand reports the state.
         if (!stack.isEmpty()) {
@@ -1008,6 +1045,14 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
                 this.structure.sailTotal())
                 .withStyle(ChatFormatting.AQUA), false);
 
+        int wingSurfaces = this.wings().size();
+        if (wingSurfaces > 0) {
+            // Say what the wings are doing: how many there are, and how much air is over them.
+            player.displayClientMessage(Component.translatable("message.astranautics.ship.wings",
+                            wingSurfaces, String.format("%.1f", this.body.linearVelocity.length()))
+                    .withStyle(ChatFormatting.GRAY), false);
+        }
+
         if (AstraConfig.BALLOON_AIRTIGHT.get() && this.structure.balloonCount() > 0
                 && this.structure.balloonVolume() == 0) {
             // Balloons that do not close are just cloth: say so rather than leaving the player
@@ -1132,6 +1177,158 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
     }
 
     /**
+     * Steering. The rider's keys turn the rotator dials the same way the dial screen does, in
+     * 15 degree clicks, and the wings then fly the hull towards whatever the dial asks for.
+     *
+     * <p>Doing it that way keeps one meaning for the dial - "the attitude to fly at" - no
+     * matter whether redstone or a rider set it, and it survives the session because it lives
+     * in the block state like any other setting.</p>
+     */
+    private void tickControl(ServerLevel level) {
+        if (this.level().isClientSide) {
+            // The server owns the dials; a client that nudged them too would fight the sync.
+            return;
+        }
+        Player rider = this.rider();
+        if (rider == null) {
+            this.controlBits = 0;
+            this.controlTicks = 0;
+            this.yawSteer = 0.0D;
+            this.pitchSteer = 0.0D;
+            return;
+        }
+        if (rider.isShiftKeyDown() && this.tickCount - this.mountedTick > 10) {
+            rider.stopRiding();
+            return;
+        }
+        if (this.controlTicks <= 0) {
+            this.yawSteer = 0.0D;
+            this.pitchSteer = 0.0D;
+            return;
+        }
+        this.controlTicks--;
+
+        double rate = AstraConfig.WING_TRIM_RATE.get();
+        if ((this.controlBits & Wings.LEFT) != 0) {
+            this.yawSteer += rate;
+        }
+        if ((this.controlBits & Wings.RIGHT) != 0) {
+            this.yawSteer -= rate;
+        }
+        if ((this.controlBits & Wings.UP) != 0) {
+            this.pitchSteer += rate;
+        }
+        if ((this.controlBits & Wings.DOWN) != 0) {
+            this.pitchSteer -= rate;
+        }
+
+        double step = RotatorBlock.DEGREES_PER_STEP;
+        if (Math.abs(this.yawSteer) >= step) {
+            int clicks = (int) (this.yawSteer / step);
+            if (this.turnDials(Rotators.Mode.YAW, clicks)) {
+                this.yawSteer -= clicks * step;
+            } else {
+                this.yawSteer = 0.0D;
+            }
+        }
+        if (Math.abs(this.pitchSteer) >= step) {
+            int clicks = (int) (this.pitchSteer / step);
+            if (this.turnDials(Rotators.Mode.PITCH, clicks)) {
+                this.pitchSteer -= clicks * step;
+            } else {
+                this.pitchSteer = 0.0D;
+            }
+        }
+    }
+
+    /** Turns every rotator of one mode by {@code clicks} of 15 degrees. */
+    private boolean turnDials(Rotators.Mode mode, int clicks) {
+        ShipStructure current = this.structure;
+        if (current == null || clicks == 0) {
+            return false;
+        }
+        Map<BlockPos, BlockState> voxels = null;
+        for (ShipStructure.RotatorSource rotator : current.rotators()) {
+            if (rotator.mode() != mode) {
+                continue;
+            }
+            BlockState state = current.voxels().get(rotator.cell());
+            if (state == null) {
+                continue;
+            }
+            if (voxels == null) {
+                voxels = new LinkedHashMap<>(current.voxels());
+            }
+            int step = Math.floorMod(state.getValue(RotatorBlock.ANGLE) + clicks, RotatorBlock.STEPS);
+            voxels.put(rotator.cell(), state.setValue(RotatorBlock.ANGLE, step));
+        }
+        if (voxels == null) {
+            return false;
+        }
+        this.applyVoxels(ShipStructure.of(voxels));
+        this.structureSyncPending = true;
+        this.structureSyncTicks = STRUCTURE_SYNC_TICKS;
+        this.structureDirty = true;
+        this.wake();
+        return true;
+    }
+
+    /** The hull's rotators as wings, rebuilt only when the structure object changes. */
+    private List<Wings.Surface> wings() {
+        if (this.wingStructure == this.structure) {
+            return this.wings;
+        }
+        this.wingStructure = this.structure;
+        this.wings.clear();
+        if (this.structure != null) {
+            Vector3d local = new Vector3d();
+            for (ShipStructure.RotatorSource rotator : this.structure.rotators()) {
+                if (this.wings.size() >= Wings.MAX_SURFACES) {
+                    break;
+                }
+                this.structure.localCenterRelativeToCom(rotator.cell(), local);
+                this.wings.add(new Wings.Surface(rotator.mode(), rotator.targetDegrees(),
+                        new Vector3d(local)));
+            }
+        }
+        return this.wings;
+    }
+
+    /** Keeps the rider sitting on the deck as the hull pitches and rolls. */
+    private void positionRiders() {
+        if (this.getPassengers().isEmpty() || this.structure == null) {
+            return;
+        }
+        Vector3d seat = new Vector3d();
+        for (Entity passenger : this.getPassengers()) {
+            seat.set(0.0D, 0.7D, 0.0D);
+            this.body.getRotationMatrix().transform(seat);
+            passenger.setPos(this.body.position.x + seat.x, this.body.position.y + seat.y,
+                    this.body.position.z + seat.z);
+        }
+    }
+
+    /** Client input for the wings: a packet only counts while it keeps arriving. */
+    public void setControlInput(int bits) {
+        this.controlBits = bits & Wings.ALL_BITS;
+        this.controlTicks = 4;
+        if (this.controlBits != 0) {
+            this.wake();
+        }
+    }
+
+    /** The player sitting on the hull, if there is one. */
+    @Nullable
+    public Player rider() {
+        for (Entity passenger : this.getPassengers()) {
+            if (passenger instanceof Player player) {
+                return player;
+            }
+        }
+        return null;
+    }
+
+    /**
      * Turns the hull towards each rotator's dial angle while that rotator sees a redstone
      * signal. Nothing is animated on the client: the body's orientation really changes, so the
      * deck, the collisions and anything standing on it follow.
@@ -1142,6 +1339,10 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             return;
         }
         double step = Math.max(0.0D, AstraConfig.ROTATOR_SPEED.get()) / 20.0D;
+        // A parked hull is still a turntable: the dial turns it straight to the angle. Once it
+        // is moving, snapping the pose would be flight, not mechanics - the wings do that,
+        // and they need the hull to be short of the angle to have anything to push against.
+        boolean snap = this.body.linearVelocity.length() <= AstraConfig.ROTATOR_SNAP_SPEED.get();
         Map<BlockPos, BlockState> voxels = null;
 
         for (ShipStructure.RotatorSource rotator : current.rotators()) {
@@ -1158,7 +1359,7 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
                 }
                 voxels.put(cell, state.setValue(RotatorBlock.POWERED, powered));
             }
-            if (!powered || step <= 0.0D) {
+            if (!powered || step <= 0.0D || !snap) {
                 continue;
             }
             Rotators.stepTowards(this.body.orientation, rotator.mode(), rotator.targetDegrees(), step);

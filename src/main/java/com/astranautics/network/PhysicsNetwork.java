@@ -15,9 +15,9 @@ import net.minecraftforge.network.simple.SimpleChannel;
 import java.util.function.Supplier;
 
 /**
- * Client to server channel. The only message is "the local player is still holding
- * the attack button on this hull voxel", which lets the server mine the block with
- * survival timings (vanilla only sends one attack packet per click for entities).
+ * Client to server channel: "still holding the attack button on this hull voxel" (so the
+ * server can mine with survival timings), "this dial was turned to this angle", and "these
+ * are the steering keys of the player riding this hull".
  */
 public final class PhysicsNetwork {
     private static final String PROTOCOL = "1";
@@ -44,6 +44,37 @@ public final class PhysicsNetwork {
                 .decoder(SetRotator::decode)
                 .consumerMainThread(SetRotator::handle)
                 .add();
+        CHANNEL.messageBuilder(ControlInput.class, id++, NetworkDirection.PLAY_TO_SERVER)
+                .encoder(ControlInput::encode)
+                .decoder(ControlInput::decode)
+                .consumerMainThread(ControlInput::handle)
+                .add();
+    }
+
+    /**
+     * Client -&gt; server: the rider's steering keys, as {@link com.astranautics.physics.Wings}
+     * bits. Sent while a player is sitting on a hull, so the server knows which way the wings
+     * should be trimmed.
+     */
+    public record ControlInput(int shipId, int bits) {
+        public void encode(FriendlyByteBuf buffer) {
+            buffer.writeVarInt(this.shipId);
+            buffer.writeByte(this.bits);
+        }
+
+        public static ControlInput decode(FriendlyByteBuf buffer) {
+            return new ControlInput(buffer.readVarInt(), buffer.readUnsignedByte());
+        }
+
+        public void handle(Supplier<NetworkEvent.Context> supplier) {
+            NetworkEvent.Context context = supplier.get();
+            ServerPlayer player = context.getSender();
+            if (player != null && player.level().getEntity(this.shipId) instanceof PhysicsShip ship
+                    && ship.rider() == player) {
+                ship.setControlInput(this.bits);
+            }
+            context.setPacketHandled(true);
+        }
     }
 
     /** Client -&gt; server: the dial of a rotator was turned to {@code degrees}. */
