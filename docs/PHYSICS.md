@@ -373,12 +373,21 @@ v3.5.9 から `PhysicsShip#interact` が**視線の先のボクセルがスイ�
 * 力積を**作用点**に加えるとトルクが出る。片側に寄せた気球は船を傾け、偏心したプロペラは
   船を回す — これが「エレベーター」ではなく「乗り物」になる所以です
 
-### 気球（`astranautics:balloon`）
+### 気球（`astranautics:balloon`）と熱気バーナー（`astranautics:hot_air_burner`、v3.21.0）
 
 * 1 個あたり `aerodynamics.balloonLift`（既定 1.5）の質量を支えます。気球自身の質量は約 0.5
   なので、木 1 個あたり気球 1.5 個で釣り合います
 * 力積は気球群の**重心**に加えるので、片側に固めると傾きます
 * 気球の浮力が自重を超えている船は、接地して眠っていても**自動で起こします**
+* **浮くのは熱気だけ**（v3.21.0、`physics/HotAir`）。袋の空気はバーナーが温めた分だけ浮力になり、
+  `hotAir = 0` なら袋は冷たい空気の袋です
+  * 1 台の容量 `capacity = burnerMaxVolume × signal/15`（既定 500 m³、信号 0〜15）
+  * 目標 `target = min(密閉体積, Σ capacity)`、加熱 `hotAirFillRate`（40 m³/s・台）、
+    冷却 `hotAirCoolRate`（10 m³/s）
+  * 浮力 `liftUnits = min(密閉体積, hotAir) × balloonLiftPerVolume`、力積は気球群の重心に与える
+  * 袋が満杯なら上式は従来の `密閉体積 × balloonLiftPerVolume` と一致（数値の連続性）
+  * `balloonBurner = false` で「袋は常に満杯」の旧挙動
+* 袋の上に落ちたプレイヤーは**跳ね返り、落下ダメージを受けません**（スニーク中は無効）
   （`Aerodynamics#liftsItself`）。それ以外の船は従来どおり睡眠して完全停止します
 
 ### プロペラ（`astranautics:propeller`）
