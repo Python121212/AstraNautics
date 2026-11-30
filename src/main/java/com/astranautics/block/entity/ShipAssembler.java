@@ -109,7 +109,7 @@ public final class ShipAssembler {
 
         Set<BlockPos> found;
         try {
-            found = floodFill(level, switchPos, backPos, radius, maxBlocks);
+            found = floodFill(level, switchPos, backPos, front, radius, maxBlocks);
         } catch (Exception exception) {
             AstraNautics.LOGGER.error("[astranautics] scanning the structure around {} failed", switchPos, exception);
             return exception(exception);
@@ -215,7 +215,7 @@ public final class ShipAssembler {
             return 0;
         }
         try {
-            return floodFill(level, switchPos, backPos, radius, maxBlocks).size();
+            return floodFill(level, switchPos, backPos, front, radius, maxBlocks).size();
         } catch (Exception exception) {
             AstraNautics.LOGGER.error("[astranautics] preview around {} failed", switchPos, exception);
             return 0;
@@ -223,7 +223,7 @@ public final class ShipAssembler {
     }
 
     private static Set<BlockPos> floodFill(ServerLevel level, BlockPos switchPos, BlockPos backPos,
-                                           int radius, int maxBlocks) {
+                                           Direction front, int radius, int maxBlocks) {
         Set<BlockPos> found = flood(Set.of(backPos), switchPos, radius, maxBlocks,
                 pos -> behind(switchPos, front, pos)
                         && isAssemblable(level, pos)
