@@ -9,61 +9,84 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Wire format for glued pairs, so the client can draw them.
+ * Wire format for glued cells.
  *
- * <p>The bonds live on the server (they decide how a hull comes apart) and are sent to the
- * clients through synced entity data, because the glue marker is drawn from them. The format is
- * deliberately dumb and short: {@code x,y,z:x,y,z;x,y,z:x,y,z}, one bond per {@code ;}.</p>
+ * <p>Glue is a set of cells (the blocks a brush stroke painted), so the format is a plain list:
+ * {@code x,y,z;x,y,z;...}. The same string is used for the level's store (a saved-data string),
+ * for the hull's synced data (so the client can draw the marker) and for the network packet - one
+ * short line, no NBT.</p>
+ *
+ * <p>Older saves stored <b>pairs</b> ({@code x,y,z:x,y,z;...}). {@link #decodeCells(String)} still
+ * understands that: both ends of an old bond become glued cells, which is exactly what the old
+ * bond meant.</p>
  */
 public final class GlueCodec {
     private GlueCodec() {
     }
 
-    public static String encode(Collection<HullGraph.Bond> bonds) {
-        if (bonds.isEmpty()) {
+    public static String encodeCells(Collection<BlockPos> cells) {
+        if (cells.isEmpty()) {
             return "";
         }
-        StringBuilder out = new StringBuilder(bonds.size() * 16);
-        for (HullGraph.Bond bond : bonds) {
+        StringBuilder out = new StringBuilder(cells.size() * 8);
+        for (BlockPos cell : cells) {
             if (out.length() > 0) {
                 out.append(';');
             }
-            appendPos(out, bond.a());
-            out.append(':');
-            appendPos(out, bond.b());
+            appendPos(out, cell);
         }
         return out.toString();
     }
 
-    public static Set<HullGraph.Bond> decode(String text) {
-        Set<HullGraph.Bond> bonds = new LinkedHashSet<>();
+    /**
+     * Reads both formats: the current cell list, and the old bond pairs (both ends become glued
+     * cells).
+     */
+    public static Set<BlockPos> decodeCells(String text) {
+        Set<BlockPos> cells = new LinkedHashSet<>();
         if (text == null || text.isEmpty()) {
-            return bonds;
+            return cells;
         }
-        for (String pair : text.split(";")) {
-            int colon = pair.indexOf(':');
-            if (colon <= 0) {
+        for (String entry : text.split(";")) {
+            int colon = entry.indexOf(':');
+            if (colon >= 0) {
+                // Old pair format: x,y,z:x,y,z
+                BlockPos first = parsePos(entry.substring(0, colon));
+                BlockPos second = parsePos(entry.substring(colon + 1));
+                if (first != null) {
+                    cells.add(first);
+                }
+                if (second != null) {
+                    cells.add(second);
+                }
                 continue;
             }
-            BlockPos a = parsePos(pair.substring(0, colon));
-            BlockPos b = parsePos(pair.substring(colon + 1));
-            if (a != null && b != null && !a.equals(b)) {
-                bonds.add(HullGraph.Bond.of(a, b));
+            BlockPos cell = parsePos(entry);
+            if (cell != null) {
+                cells.add(cell);
             }
         }
-        return bonds;
+        return cells;
     }
 
-    /** Bonded cells of these bonds, both ends, without duplicates. */
-    public static List<BlockPos> cells(Collection<HullGraph.Bond> bonds) {
+    /** Every cell of a box given by two corners, clamped to {@code maxVolume}. */
+    public static List<BlockPos> box(BlockPos first, BlockPos second, int maxVolume) {
+        int minX = Math.min(first.getX(), second.getX());
+        int minY = Math.min(first.getY(), second.getY());
+        int minZ = Math.min(first.getZ(), second.getZ());
+        int maxX = Math.max(first.getX(), second.getX());
+        int maxY = Math.max(first.getY(), second.getY());
+        int maxZ = Math.max(first.getZ(), second.getZ());
+
         List<BlockPos> cells = new ArrayList<>();
-        Set<BlockPos> seen = new LinkedHashSet<>();
-        for (HullGraph.Bond bond : bonds) {
-            if (seen.add(bond.a())) {
-                cells.add(bond.a());
-            }
-            if (seen.add(bond.b())) {
-                cells.add(bond.b());
+        for (int x = minX; x <= maxX; x++) {
+            for (int y = minY; y <= maxY; y++) {
+                for (int z = minZ; z <= maxZ; z++) {
+                    if (cells.size() >= maxVolume) {
+                        return cells;
+                    }
+                    cells.add(new BlockPos(x, y, z));
+                }
             }
         }
         return cells;

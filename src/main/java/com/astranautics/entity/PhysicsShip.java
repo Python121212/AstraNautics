@@ -138,10 +138,11 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
     private final Map<BlockPos, CompoundTag> blockEntities = new LinkedHashMap<>();
 
     /**
-     * Glued pairs of hull cells. Face contact alone decides what holds together, so this is
-     * what keeps two parts of a hull in one piece after the blocks between them are gone.
+     * Glued cells of this hull (hull-local coordinates). Glue is a set of painted cells: any two
+     * of them within {@link HullGraph#GLUE_REACH} hold together, which is what keeps a hull in one
+     * piece after the blocks between them are knocked out.
      */
-    private final Set<HullGraph.Bond> glue = new LinkedHashSet<>();
+    private final Set<BlockPos> glue = new LinkedHashSet<>();
 
     /**
      * Set whenever the voxel set changed. The next server tick checks whether the hull is still
@@ -728,11 +729,10 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             // that was glued before assembly is still glued after disassembly (and the marker
             // shows it again at the right place).
             GlueStore store = GlueStore.get(level);
-            for (HullGraph.Bond bond : this.glue) {
-                BlockPos first = placement.get(bond.a());
-                BlockPos second = placement.get(bond.b());
-                if (first != null && second != null && !first.equals(second)) {
-                    store.add(HullGraph.Bond.of(first, second));
+            for (BlockPos cell : this.glue) {
+                BlockPos placed = placement.get(cell);
+                if (placed != null) {
+                    store.add(placed);
                 }
             }
             this.glue.clear();
@@ -779,15 +779,20 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         if (tag.contains("Glue", Tag.TAG_LIST)) {
             ListTag glueList = tag.getList("Glue", Tag.TAG_LIST);
             for (int i = 0; i < glueList.size(); i++) {
-                ListTag pair = (ListTag) glueList.get(i);
-                if (pair.size() != 2) {
-                    continue;
+                Tag entry = glueList.get(i);
+                if (entry instanceof ListTag pair && pair.size() == 2 && pair.get(0) instanceof ListTag) {
+                    // Old format: a bonded pair. Both ends were glued, so both become glued cells.
+                    this.glue.add(readGlueCell(pair.getList(0)));
+                    this.glue.add(readGlueCell(pair.getList(1)));
+                } else if (entry instanceof ListTag cell && cell.size() == 3) {
+                    this.glue.add(readGlueCell(cell));
                 }
-                this.glue.add(HullGraph.Bond.of(readBondEnd(pair.getList(0)), readBondEnd(pair.getList(1))));
             }
+        } else if (tag.contains("GlueCells", Tag.TAG_STRING)) {
+            this.glue.addAll(GlueCodec.decodeCells(tag.getString("GlueCells")));
         }
 
-        this.entityData.set(DATA_GLUE, GlueCodec.encode(this.glue));
+        this.entityData.set(DATA_GLUE, GlueCodec.encodeCells(this.glue));
 
         this.blockEntities.clear();
         if (tag.contains("BlockEntities", Tag.TAG_LIST)) {
@@ -845,9 +850,11 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         tag.put("Body", bodyTag);
 
         if (!this.glue.isEmpty()) {
+            // One compact string of cells, in addition to the legacy list read above.
+            tag.putString("GlueCells", GlueCodec.encodeCells(this.glue));
             ListTag glueList = new ListTag();
-            for (HullGraph.Bond bond : this.glue) {
-                glueList.add(writeBond(bond));
+            for (BlockPos cell : this.glue) {
+                glueList.add(writeGlueCell(cell));
             }
             tag.put("Glue", glueList);
         }
@@ -892,13 +899,6 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             // The dial is a client screen; the angle it edits arrives from the synced
             // structure, and the change goes back as a packet.
             VoxelHit clientHit = this.raycastHull(player.getEyePosition(), player.getLookAngle());
-            ItemStack held = player.getItemInHand(hand);
-            if (clientHit != null && !held.isEmpty() && held.is(ModItems.GLUE.get())) {
-                BlockPos cell = clientHit.cell();
-                net.minecraftforge.fml.DistExecutor.unsafeRunWhenOn(
-                        net.minecraftforge.api.distmarker.Dist.CLIENT,
-                        () -> () -> com.astranautics.client.ClientGlueHook.note(this.getId(), cell));
-            }
             if (clientHit != null && isHullRotator(clientHit.cell())) {
                 net.minecraftforge.fml.DistExecutor.unsafeRunWhenOn(
                         net.minecraftforge.api.distmarker.Dist.CLIENT,
@@ -913,11 +913,11 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         ItemStack stack = player.getItemInHand(hand);
         VoxelHit hit = this.raycastHull(player.getEyePosition(), player.getLookAngle());
 
-        // Glue keeps the hull in one piece: click two cells and the pair stays welded even
-        // when the blocks between them are gone. Handled here because a hull is an entity,
-        // so no block ever sees this click.
+        // Glue holds the hull together: a stroke paints an area of cells, and every painted cell
+        // sticks to the others within reach even when the blocks between them are gone. Handled here because a hull is an entity, so no block ever sees this click.
         if (!stack.isEmpty() && stack.is(ModItems.GLUE.get())) {
-            return GlueItem.handle(this, player, hit == null ? null : hit.cell(), stack);
+            return GlueItem.handle(this, player, hit == null ? null : hit.cell(),
+                    hit == null ? null : faceOf(hit), stack);
         }
 
         // A switch that is part of the hull is the hull's own "off" control. It has to be
@@ -1893,6 +1893,15 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
     }
 
     /** A hit of the view ray against the hull: the voxel and the face that was hit. */
+    /** The face of a hull cell the player is looking at, from the ray's axis and sign. */
+    private static net.minecraft.core.Direction faceOf(VoxelHit hit) {
+        net.minecraft.core.Direction.Axis axis =
+                net.minecraft.core.Direction.Axis.values()[Math.max(0, Math.min(2, hit.axis()))];
+        return net.minecraft.core.Direction.fromAxisAndDirection(axis,
+                hit.sign() >= 0 ? net.minecraft.core.Direction.AxisDirection.POSITIVE
+                        : net.minecraft.core.Direction.AxisDirection.NEGATIVE);
+    }
+
     private record VoxelHit(BlockPos cell, int axis, int sign) {
         BlockPos outsideCell() {
             return switch (this.axis) {
@@ -1981,7 +1990,7 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
 
         // Glue is on the block, so it goes with the block: a bond that ends on a destroyed cell
         // must not come back to life when the hull is dissolved somewhere else.
-        GlueStore.get(level).removeTouching(dropPos);
+        GlueStore.get(level).remove(dropPos);
 
         Map<BlockPos, BlockState> voxels = new LinkedHashMap<>(current.voxels());
         voxels.remove(cell);
@@ -2031,7 +2040,7 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             return List.of();
         }
         return HullGraph.components(current.voxels().keySet(),
-                ignoreGlue ? List.of() : this.glue);
+                ignoreGlue ? Set.of() : this.glue);
     }
 
     /** Splits the hull now if its voxels are no longer one connected piece. */
@@ -2046,7 +2055,7 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             return false;
         }
         List<Set<BlockPos>> pieces = HullGraph.components(current.voxels().keySet(),
-                ignoreGlue ? List.of() : this.glue);
+                ignoreGlue ? Set.of() : this.glue);
         if (pieces.size() <= 1) {
             return false;
         }
@@ -2054,8 +2063,8 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         return true;
     }
 
-    /** Glued pairs of cells of this hull. Mutable: the glue item edits it in place. */
-    public Set<HullGraph.Bond> getGlue() {
+    /** Glued cells of this hull. Mutable: the glue item edits it in place. */
+    public Set<BlockPos> getGlue() {
         return this.glue;
     }
 
@@ -2066,9 +2075,9 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
      * subtracts the structure's corner. This is how a build that was glued in the world keeps its
      * glue after the lever is pulled.</p>
      */
-    public void adoptGlue(Collection<HullGraph.Bond> bonds) {
+    public void adoptGlue(Collection<BlockPos> cells) {
         this.glue.clear();
-        this.glue.addAll(bonds);
+        this.glue.addAll(cells);
         this.markGlueDirty();
     }
 
@@ -2077,7 +2086,7 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
      * which draw the pale yellow glue marker from them.
      */
     public void markGlueDirty() {
-        this.entityData.set(DATA_GLUE, GlueCodec.encode(this.glue));
+        this.entityData.set(DATA_GLUE, GlueCodec.encodeCells(this.glue));
         this.wake();
     }
 
@@ -2101,10 +2110,10 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         return current != null && current.voxels().containsKey(cell);
     }
 
-    /** Glued pairs of this hull, decoded on the client from the synced data. */
-    public Set<HullGraph.Bond> glueBonds() {
+    /** Glued cells of this hull, decoded on the client from the synced data. */
+    public Set<BlockPos> glueCells() {
         if (this.level().isClientSide) {
-            return GlueCodec.decode(this.entityData.get(DATA_GLUE));
+            return GlueCodec.decodeCells(this.entityData.get(DATA_GLUE));
         }
         return this.glue;
     }
@@ -2115,14 +2124,9 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         return dest;
     }
 
-    /** True when this cell is one end of a glue bond. */
+    /** True when this cell was painted with glue. */
     public boolean isGlued(BlockPos cell) {
-        for (HullGraph.Bond bond : this.glueBonds()) {
-            if (bond.touches(cell)) {
-                return true;
-            }
-        }
-        return false;
+        return this.glueCells().contains(cell);
     }
 
     /**
@@ -2196,7 +2200,7 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             }
 
             // A piece keeps the glue that is inside it, and the state of the cells it took.
-            child.glue.addAll(HullGraph.retain(this.glue, cells));
+            child.glue.addAll(HullGraph.retainGlue(this.glue, cells));
             for (BlockPos pos : cells) {
                 CompoundTag stored = this.blockEntities.get(pos);
                 if (stored != null) {
@@ -2247,7 +2251,7 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
                 keepVoxels.put(pos, state);
             }
         }
-        this.glue.retainAll(HullGraph.retain(this.glue, keep));
+        this.glue.retainAll(HullGraph.retainGlue(this.glue, keep));
         this.blockEntities.keySet().retainAll(keep);
         this.engines.keySet().retainAll(keep);
 
@@ -2400,6 +2404,12 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
     public BlockPos raycastCell(Vec3 eye, Vec3 look) {
         VoxelHit hit = this.raycastHull(eye, look);
         return hit == null ? null : hit.cell();
+    }
+
+    /** The face of the hull cell under the crosshair, or {@code null} when the ray missed. */
+    public net.minecraft.core.Direction raycastFace(Vec3 eye, Vec3 look) {
+        VoxelHit hit = this.raycastHull(eye, look);
+        return hit == null ? null : faceOf(hit);
     }
 
     @Nullable
@@ -2754,23 +2764,16 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         return false;
     }
 
-    /** NBT: one glued pair as a list of two {@code [x, y, z]} int lists. */
-    private static ListTag writeBond(HullGraph.Bond bond) {
-        ListTag pair = new ListTag();
-        pair.add(writeBondEnd(bond.a()));
-        pair.add(writeBondEnd(bond.b()));
-        return pair;
+    /** NBT: one glued cell as {@code [x, y, z]}. */
+    private static ListTag writeGlueCell(BlockPos pos) {
+        ListTag cell = new ListTag();
+        cell.add(IntTag.valueOf(pos.getX()));
+        cell.add(IntTag.valueOf(pos.getY()));
+        cell.add(IntTag.valueOf(pos.getZ()));
+        return cell;
     }
 
-    private static ListTag writeBondEnd(BlockPos pos) {
-        ListTag end = new ListTag();
-        end.add(IntTag.valueOf(pos.getX()));
-        end.add(IntTag.valueOf(pos.getY()));
-        end.add(IntTag.valueOf(pos.getZ()));
-        return end;
-    }
-
-    private static BlockPos readBondEnd(ListTag end) {
-        return new BlockPos(end.getInt(0), end.getInt(1), end.getInt(2));
+    private static BlockPos readGlueCell(ListTag cell) {
+        return new BlockPos(cell.getInt(0), cell.getInt(1), cell.getInt(2));
     }
 }

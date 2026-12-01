@@ -1,12 +1,10 @@
 package com.astranautics.block.entity;
 
-import com.astranautics.physics.HullGraph;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashSet;
-import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -16,9 +14,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Which blocks a switch takes with it.
  *
- * <p>The switch has a front (the lever face the player looks at) and a back; only blocks reached
- * from the <b>back</b> face join the hull, and another switch is a boundary. That is the rule that
- * makes two structures standing side by side two ships instead of one.</p>
+ * <p>The rule the player can predict: the lever makes <b>the block behind it</b> physical, and glue
+ * is what brings more blocks along - a stroke paints cells, the cells chain to each other, and the
+ * chain that reaches the block behind the lever becomes the hull. No glue, one block. Paint,
+ * everything painted that connects to the lever.</p>
+ *
+ * <p>The switch also has a front (the lever face the player looks at) and a back; nothing on the
+ * front side joins, and another switch is a boundary.</p>
  */
 class ShipAssemblerTest {
     private static BlockPos p(int x, int y, int z) {
@@ -38,23 +40,70 @@ class ShipAssemblerTest {
         return out;
     }
 
+    /** No glue at all: exactly the block behind the lever, plus the switch. */
     @Test
-    void onlyTheBackFaceIsTakenIn() {
-        // The switch at the origin faces north, so its back is south: the hull is on the
-        // south side. A separate slab on the north (front) side must stay in the world.
-        Set<BlockPos> world = box(-2, 0, 1, 2, 1, 3);   // back side (south)
-        world.addAll(box(-2, 0, -3, 2, 1, -1));        // front side (north)
-        // The switch itself is added by the caller after the fill, so it is not part of the grid.
+    void noGlueTakesOnlyTheBlockBehindTheLever() {
+        BlockPos own = p(0, 0, 0);
+        BlockPos back = p(0, 0, 1);
+        Set<BlockPos> world = box(-4, -4, 1, 4, 4, 6);   // a whole build behind the switch
 
-        Set<BlockPos> found = ShipAssembler.flood(
-                Set.of(p(0, 0, 1)), p(0, 0, 0), 16, 256,
-                pos -> ShipAssembler.behind(p(0, 0, 0), Direction.NORTH, pos) && world.contains(pos));
+        Set<BlockPos> found = ShipAssembler.hullCells(own, back, Set.of(), 256, world::contains);
 
-        assertEquals((int) world.stream().filter(pos -> pos.getZ() >= 1).count(), found.size());
-        for (BlockPos pos : found) {
-            assertTrue(pos.getZ() >= 1, "a cell in front of the switch joined the hull: " + pos);
-        }
-        assertFalse(found.contains(p(0, 0, -1)), "the front neighbour must not join");
+        assertEquals(2, found.size(), "one block, plus the switch: " + found);
+        assertTrue(found.contains(back));
+        assertTrue(found.contains(own));
+    }
+
+    /** Glue is what makes several blocks one ship. */
+    @Test
+    void glueBringsThePaintedBuild() {
+        BlockPos own = p(0, 0, 0);
+        BlockPos back = p(0, 0, 1);
+        Set<BlockPos> painted = box(0, 0, 1, 2, 1, 3);
+        Set<BlockPos> world = box(0, 0, 1, 2, 1, 3);
+
+        Set<BlockPos> found = ShipAssembler.hullCells(own, back, painted, 256, world::contains);
+
+        assertEquals(painted.size() + 1, found.size(), "every painted cell, plus the switch");
+        assertTrue(found.containsAll(painted));
+    }
+
+    /** Paint does not leak onto blocks the player did not paint. */
+    @Test
+    void unpaintedNeighboursStayInTheWorld() {
+        BlockPos own = p(0, 0, 0);
+        BlockPos back = p(0, 0, 1);
+        Set<BlockPos> world = box(0, 0, 1, 3, 0, 3);
+        Set<BlockPos> painted = Set.of(back, p(1, 0, 1));
+
+        Set<BlockPos> found = ShipAssembler.hullCells(own, back, painted, 256, world::contains);
+
+        assertTrue(found.contains(p(1, 0, 1)));
+        assertFalse(found.contains(p(2, 0, 1)), "an unpainted block of the same build stays put");
+        assertFalse(found.contains(p(0, 0, 2)));
+    }
+
+    /** The player does not have to paint the block the lever sits on. */
+    @Test
+    void paintNearTheLeverJoinsWithoutPaintingTheLeverBlock() {
+        BlockPos own = p(0, 0, 0);
+        BlockPos back = p(0, 0, 1);
+        Set<BlockPos> painted = box(0, 0, 2, 1, 1, 3);   // two blocks behind the lever block
+        Set<BlockPos> world = box(0, 0, 1, 1, 1, 3);
+
+        Set<BlockPos> found = ShipAssembler.hullCells(own, back, painted, 256, world::contains);
+
+        assertTrue(found.contains(back), "the block behind the lever always joins");
+        assertTrue(found.containsAll(painted), "paint within reach of it joins too");
+    }
+
+    @Test
+    void theBudgetIsRespected() {
+        BlockPos own = p(0, 0, 0);
+        BlockPos back = p(0, 0, 1);
+        Set<BlockPos> painted = box(0, 0, 1, 1, 1, 3);
+        Set<BlockPos> found = ShipAssembler.hullCells(own, back, painted, 4, painted::contains);
+        assertEquals(4, found.size(), "switch plus three cells");
     }
 
     @Test
@@ -72,12 +121,13 @@ class ShipAssemblerTest {
     @Test
     void aStructureWrappingAroundTheSwitchIsCutAtTheSwitch() {
         // A deck with the switch in the middle: the layer of the switch and everything behind it
-        // joins, the layer in front of the lever does not.
+        // joins, the layer in front of the lever does not - even if it was painted.
         Set<BlockPos> world = box(-2, 0, -2, 2, 0, 2);
-        world.add(p(0, 0, 0));
+        BlockPos own = p(0, 0, 0);
+        Set<BlockPos> painted = new HashSet<>(world);
 
-        Set<BlockPos> found = ShipAssembler.flood(Set.of(p(0, 0, 1)), p(0, 0, 0), 16, 256,
-                pos -> ShipAssembler.behind(p(0, 0, 0), Direction.NORTH, pos) && world.contains(pos));
+        Set<BlockPos> found = ShipAssembler.hullCells(own, p(0, 0, 1), painted, 256,
+                pos -> ShipAssembler.behind(own, Direction.NORTH, pos) && world.contains(pos));
 
         assertTrue(found.contains(p(2, 0, 0)), "the same layer as the switch joins");
         assertTrue(found.contains(p(0, 0, 2)));
@@ -92,124 +142,20 @@ class ShipAssemblerTest {
         Set<BlockPos> world = box(-1, 0, 1, 1, 1, 6);
         world.add(own);
         world.add(foreign);
+        Set<BlockPos> painted = new HashSet<>(world);
 
-        Set<BlockPos> found = ShipAssembler.flood(Set.of(p(0, 0, 1)), own, 16, 256,
-                pos -> ShipAssembler.behind(own, Direction.NORTH, pos)
-                        && world.contains(pos) && !pos.equals(foreign));
+        Set<BlockPos> found = ShipAssembler.hullCells(own, p(0, 0, 1), painted, 256,
+                pos -> ShipAssembler.behind(own, Direction.NORTH, pos) && world.contains(pos)
+                        && !pos.equals(foreign));
 
         assertTrue(found.contains(p(0, 0, 3)), "the block before the other switch is still ours");
         assertFalse(found.contains(foreign), "the other switch is never swallowed");
     }
 
-    /**
-     * v3.28.0: a block touching the seed only diagonally is <b>not</b> part of the contraption -
-     * there is no block between them, so it is a separate ship with its own physics.
-     */
     @Test
-    void aDiagonalContactDoesNotJoinTheFill() {
-        Set<BlockPos> world = new HashSet<>();
-        world.add(p(0, 0, 1));
-        world.add(p(0, 1, 2));      // corner/edge contact only, air between
-        Set<BlockPos> found = ShipAssembler.flood(Set.of(p(0, 0, 1)), p(0, 0, 0), 16, 256,
-                world::contains);
-        assertEquals(1, found.size());
-    }
-
-    /** One block of air is still a gap, even with the 26 neighbourhood. */
-    @Test
-    void aOneBlockGapBreaksTheFill() {
-        Set<BlockPos> world = new HashSet<>();
-        world.add(p(0, 0, 1));
-        world.add(p(0, 0, 3));      // two cells away: no contact at all
-        Set<BlockPos> found = ShipAssembler.flood(Set.of(p(0, 0, 1)), p(0, 0, 0), 16, 256,
-                world::contains);
-        assertEquals(1, found.size());
-    }
-
-    @Test
-    void theRadiusIsRespected() {
-        Set<BlockPos> world = box(0, 0, 0, 0, 0, 20);
-        Set<BlockPos> found = ShipAssembler.flood(Set.of(p(0, 0, 1)), p(0, 0, 0), 5, 256,
-                world::contains);
-        assertTrue(found.size() <= 6, "radius 5 keeps the fill within 5 blocks: " + found.size());
-        assertTrue(found.contains(p(0, 0, 5)));
-        assertFalse(found.contains(p(0, 0, 7)));
-    }
-
-    @Test
-    void theBlockLimitIsRespected() {
-        Set<BlockPos> world = box(0, 0, 0, 0, 0, 50);
-        Set<BlockPos> found = ShipAssembler.flood(Set.of(p(0, 0, 1)), p(0, 0, 0), 64, 10,
-                world::contains);
-        assertEquals(10, found.size());
-    }
-
-    @Test
-    void anEmptySeedFindsNothing() {
-        assertEquals(0, ShipAssembler.flood(Set.of(), p(0, 0, 0), 8, 64, pos -> true).size());
-    }
-
-    /**
-     * The screenshot case: two piles with a hole between them. The switch in the gap touches both,
-     * yet assembling must give two bodies - the switch is not allowed to weld them together.
-     */
-    @Test
-    void twoPilesWithAGapBecomeTwoShips() {
-        BlockPos own = p(0, 0, 2);                  // the switch sits in the gap, touching both
-        Set<BlockPos> world = box(-3, 0, 2, -1, 1, 4);   // left pile, 3x2x3 = 18
-        world.addAll(box(1, 0, 2, 3, 1, 4));             // right pile, one block of air between
-        world.add(own);
-        Set<BlockPos> found = ShipAssembler.flood(Set.of(p(-1, 0, 2)), own, 16, 256,
-                pos -> ShipAssembler.behind(own, Direction.NORTH, pos) && world.contains(pos));
-        found.add(own);
-        assertEquals(world.size(), found.size(), "the fill does reach both piles");
-
-        List<Set<BlockPos>> parts = ShipAssembler.pieces(found, own, p(0, 0, 3));
-
-        assertEquals(2, parts.size(), "two piles are two ships");
-        Set<BlockPos> withSwitch = parts.stream()
-                .filter(part -> part.contains(own)).findFirst().orElseThrow();
-        assertEquals(19, withSwitch.size(), "the pile the switch touches, plus the switch");
-        assertEquals(18, parts.stream()
-                .filter(part -> !part.contains(own)).findFirst().orElseThrow().size());
-    }
-
-    /**
-     * v3.29.0: glue never welds two piles into one hull. The rule the player sees is "no block
-     * between them, two bodies"; glue is what holds a <em>single</em> hull together once blocks
-     * are knocked out of it.
-     */
-    @Test
-    void glueDoesNotWeldTwoPilesIntoOneShip() {
-        BlockPos own = p(0, 0, 2);
-        Set<BlockPos> world = box(-3, 0, 2, -1, 1, 4);
-        world.addAll(box(1, 0, 2, 3, 1, 4));
-        world.add(own);
-        Set<BlockPos> found = ShipAssembler.flood(Set.of(p(-1, 0, 2)), own, 16, 256,
-                pos -> ShipAssembler.behind(own, Direction.NORTH, pos) && world.contains(pos));
-        found.add(own);
-
-        assertEquals(2, ShipAssembler.pieces(found, own, p(0, 0, 3)).size(),
-                "two piles with a gap are two ships, glued or not");
-    }
-
-    @Test
-    void aSinglePileStaysOneShip() {
-        BlockPos own = p(0, 0, 0);
-        Set<BlockPos> world = box(-1, 0, 1, 1, 1, 3);
-        world.add(own);
-        Set<BlockPos> found = ShipAssembler.flood(Set.of(p(0, 0, 1)), own, 16, 256,
-                pos -> ShipAssembler.behind(own, Direction.NORTH, pos) && world.contains(pos));
-        found.add(own);
-        assertEquals(1, ShipAssembler.pieces(found, own, p(0, 0, 1)).size());
-    }
-
-    @Test
-    void aLoneSwitchIsItsOwnShip() {
-        BlockPos own = p(0, 0, 0);
-        List<Set<BlockPos>> parts = ShipAssembler.pieces(Set.of(own), own, p(0, 0, 1));
-        assertEquals(1, parts.size());
-        assertEquals(Set.of(own), parts.get(0));
+    void theLeverBlockIsTakenEvenIfNothingIsAroundIt() {
+        assertEquals(2, ShipAssembler.hullCells(p(0, 0, 0), p(0, 0, 1), Set.of(), 8,
+                pos -> false).size(), "the switch, and always the block behind it");
     }
 
     @Test

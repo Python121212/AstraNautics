@@ -21,31 +21,29 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3d;
 
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Deque;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /**
- * Detaches a connected blob of blocks around a physics assembler and turns it into
- * a {@link PhysicsShip}.
+ * Takes the blocks that belong to a physics assembler and turns them into a {@link PhysicsShip}.
  *
- * <p>Only the blocks behind the switch join: the switch has a front (the lever face the player
- * looks at) and a back (the face it was placed against), and the flood fill starts at the back
- * neighbour alone. That is what Create: Aeronautics' physics assembler does with "itself and the
- * block directly below itself", and it means two separate structures that merely stand side by
- * side end up as two ships instead of one.</p>
+ * <p><b>The block behind the lever, plus whatever is glued to it.</b> That is the original's
+ * workflow: paint the build with Super Glue, then pull the lever. With no glue at all the lever
+ * makes exactly <b>one block</b> physical - you can then build onto it block by block. With glue,
+ * every painted block chained to the block behind the lever joins in.</p>
  *
- * <p>Every block is allowed into a structure, including creative-only blocks such
- * as bedrock and blocks with a block entity (chest, command block, ...). Only air,
- * blocks without a collision shape (flowers, torches, fluids) and the mod's own
- * controller blocks are skipped. The contents of block entities are not preserved
- * when the structure is detached.</p>
+ * <p>The switch has a front (the lever face the player looks at) and a back (the face it was
+ * placed against). Nothing on the front side joins, and another switch is never swallowed.</p>
+ *
+ * <p>Every block is allowed in, including creative-only blocks such as bedrock and blocks with a
+ * block entity (chest, command block, ...). Only air, blocks without a collision shape (flowers,
+ * torches, fluids), the mod's own controller blocks and blocks beyond the radius are skipped. The
+ * contents of block entities travel with the hull. Glue painted inside the hull moves to the hull,
+ * and comes back to the world when the hull is dissolved.</p>
  */
 public final class ShipAssembler {
     private ShipAssembler() {
@@ -110,7 +108,7 @@ public final class ShipAssembler {
     }
 
     /**
-     * Assembles the blocks hanging off the switch's back face.
+     * Assembles the block behind the switch and everything glued to it.
      *
      * @param front the lever face; the hull is on its opposite
      */
@@ -122,15 +120,14 @@ public final class ShipAssembler {
                     "nothing with a collision shape on the back face (front = " + front + ")");
         }
 
-        // Glue is applied to ordinary blocks before the build is physical, so the bonds that
-        // define this contraption live in the level's store, not on an entity yet.
+        // Glue is painted on ordinary blocks before the build is physical, so it lives in the
+        // level's store until the lever is pulled.
         GlueStore glue = GlueStore.get(level);
+        Set<BlockPos> painted = glue.all();
 
         Set<BlockPos> found;
         try {
-            // Face contact only: glue never extends the assembled region. A build whose parts
-            // have no block between them is two bodies, each with its own physics.
-            found = floodFill(level, switchPos, backPos, front, radius, maxBlocks);
+            found = hullCells(level, switchPos, backPos, front, radius, maxBlocks, painted);
         } catch (Exception exception) {
             AstraNautics.LOGGER.error("[astranautics] scanning the structure around {} failed", switchPos, exception);
             return exception(exception);
@@ -138,7 +135,7 @@ public final class ShipAssembler {
 
         if (found.isEmpty()) {
             return new Result(null, 0, Reason.EMPTY, radius,
-                    "no connected blocks with a collision shape within " + radius + " blocks");
+                    "no blocks with a collision shape within " + radius + " blocks");
         }
 
         int minX = Integer.MAX_VALUE;
@@ -151,150 +148,92 @@ public final class ShipAssembler {
         }
         final BlockPos corner = new BlockPos(minX, minY, minZ);
 
-        // Two piles of blocks are two ships, even when the switch is what joined them: the same
-        // rule the split-on-damage path uses. Without this, a switch standing between two
-        // structures would hand back a single body spanning a hole.
-        List<Set<BlockPos>> parts;
+        Map<BlockPos, BlockState> localVoxels = new LinkedHashMap<>();
+        Map<BlockPos, CompoundTag> blockEntityData = new LinkedHashMap<>();
+        for (BlockPos pos : found) {
+            BlockPos local = pos.subtract(corner);
+            localVoxels.put(local, level.getBlockState(pos));
+
+            // Chests / signs / machines keep their contents while the hull is physical. One block
+            // from another mod that refuses to serialise must not abort the whole assembly, so its
+            // data is dropped and everything else still goes.
+            BlockEntity blockEntity = level.getBlockEntity(pos);
+            if (blockEntity != null && !(blockEntity instanceof PhysicsSwitchBlockEntity)) {
+                try {
+                    CompoundTag data = blockEntity.saveWithoutMetadata();
+                    if (!data.isEmpty()) {
+                        blockEntityData.put(local, data);
+                    }
+                } catch (Exception exception) {
+                    AstraNautics.LOGGER.warn("[astranautics] could not save the block entity at {} ({})",
+                            pos, blockEntity.getClass().getName(), exception);
+                }
+            }
+        }
+
+        // Glue that ends up inside the hull now belongs to the hull: it holds the hull together
+        // when blocks are knocked out of it. It leaves the world store (so the marker stops
+        // drawing it in mid-air) and is written back by PhysicsShip#dissolve.
+        Set<BlockPos> hullGlue = HullGraph.retainGlue(painted, found);
+        Set<BlockPos> localGlue = new LinkedHashSet<>();
+        for (BlockPos cell : hullGlue) {
+            localGlue.add(cell.subtract(corner));
+        }
+
+        PhysicsShip ship;
         try {
-            parts = pieces(found, switchPos, backPos);
+            ShipStructure structure = ShipStructure.of(localVoxels);
+            Vector3d centerOfMass = structure.getCenterOfMass();
+            Vector3d worldCenter = new Vector3d(
+                    corner.getX() + centerOfMass.x,
+                    corner.getY() + centerOfMass.y,
+                    corner.getZ() + centerOfMass.z);
+
+            ship = ModEntities.PHYSICS_SHIP.get().create(level);
+            if (ship == null) {
+                return new Result(null, found.size(), Reason.NO_ENTITY, 0,
+                        "the physics_ship entity type is missing");
+            }
+            ship.initialise(structure, worldCenter);
+            ship.setBlockEntityData(blockEntityData);
+            ship.adoptGlue(localGlue);
         } catch (Exception exception) {
-            AstraNautics.LOGGER.error("[astranautics] splitting the structure at {} failed", switchPos, exception);
-            parts = List.of(found);
-        }
-        Set<BlockPos> primaryPart = parts.stream()
-                .filter(part -> part.contains(switchPos))
-                .findFirst().orElse(parts.get(0));
-
-        // Glue that ends up inside a hull now belongs to the hull. It is taken out of the world
-        // store so the marker stops drawing bonds where the blocks no longer are, and it is put
-        // back when the hull is dissolved (PhysicsShip#dissolve).
-        Set<HullGraph.Bond> carried = new LinkedHashSet<>();
-        for (Set<BlockPos> part : parts) {
-            carried.addAll(HullGraph.retain(glue.all(), part));
+            // Never let a broken structure take the server thread down with it.
+            AstraNautics.LOGGER.error("[astranautics] building the ship entity around {} failed",
+                    switchPos, exception);
+            return exception(exception);
         }
 
-        PhysicsShip primaryShip = null;
-        Set<BlockPos> taken = new LinkedHashSet<>();
-        List<PhysicsShip> spawnedShips = new ArrayList<>();
-        int spawned = 0;
-
-        for (Set<BlockPos> part : parts) {
-            Map<BlockPos, BlockState> localVoxels = new LinkedHashMap<>();
-            Map<BlockPos, CompoundTag> blockEntityData = new LinkedHashMap<>();
-            for (BlockPos pos : part) {
-                BlockPos local = pos.subtract(corner);
-                localVoxels.put(local, level.getBlockState(pos));
-
-                // Chests / signs / machines keep their contents while the hull is physical.
-                // One block from another mod that refuses to serialise must not abort the whole
-                // assembly, so its data is dropped and everything else still goes.
-                BlockEntity blockEntity = level.getBlockEntity(pos);
-                if (blockEntity != null && !(blockEntity instanceof PhysicsSwitchBlockEntity)) {
-                    try {
-                        CompoundTag data = blockEntity.saveWithoutMetadata();
-                        if (!data.isEmpty()) {
-                            blockEntityData.put(local, data);
-                        }
-                    } catch (Exception exception) {
-                        AstraNautics.LOGGER.warn("[astranautics] could not save the block entity at {} ({})",
-                                pos, blockEntity.getClass().getName(), exception);
-                    }
-                }
+        try {
+            if (!level.addFreshEntity(ship)) {
+                return new Result(null, found.size(), Reason.SPAWN_REFUSED, 0,
+                        "the server refused to spawn the ship entity");
             }
-
-            PhysicsShip ship;
-            try {
-                ShipStructure structure = ShipStructure.of(localVoxels);
-                Vector3d centerOfMass = structure.getCenterOfMass();
-                Vector3d worldCenter = new Vector3d(
-                        corner.getX() + centerOfMass.x,
-                        corner.getY() + centerOfMass.y,
-                        corner.getZ() + centerOfMass.z);
-
-                ship = ModEntities.PHYSICS_SHIP.get().create(level);
-                if (ship == null) {
-                    return new Result(null, found.size(), Reason.NO_ENTITY, 0,
-                            "the physics_ship entity type is missing", parts.size());
-                }
-                ship.initialise(structure, worldCenter);
-                ship.setBlockEntityData(blockEntityData);
-
-                // The piece keeps the glue that is on it, in hull-local coordinates: that is what
-                // holds it together when blocks are blown out of it later.
-                Set<HullGraph.Bond> localBonds = new LinkedHashSet<>();
-                for (HullGraph.Bond bond : HullGraph.retain(glue.all(), part)) {
-                    localBonds.add(HullGraph.Bond.of(bond.a().subtract(corner), bond.b().subtract(corner)));
-                }
-                ship.adoptGlue(localBonds);
-            } catch (Exception exception) {
-                // Never let a broken structure take the server thread down with it.
-                AstraNautics.LOGGER.error("[astranautics] building the ship entity around {} failed",
-                        switchPos, exception);
-                continue;
-            }
-
-            try {
-                if (!level.addFreshEntity(ship)) {
-                    continue;
-                }
-            } catch (Exception exception) {
-                AstraNautics.LOGGER.error("[astranautics] spawning the ship around {} failed",
-                        switchPos, exception);
-                continue;
-            }
-
-            spawned++;
-            spawnedShips.add(ship);
-            taken.addAll(part);
-            if (part == primaryPart || primaryShip == null) {
-                primaryShip = ship;
-            }
+        } catch (Exception exception) {
+            AstraNautics.LOGGER.error("[astranautics] spawning the ship around {} failed",
+                    switchPos, exception);
+            return exception(exception);
         }
 
-        // One lever pull that produced several bodies: part them slightly, so it is visible that
-        // they are separate hulls (and so they do not sit inside each other's collision boxes).
-        if (spawnedShips.size() > 1) {
-            double push = com.astranautics.config.AstraConfig.HULL_SPLIT_PUSH.get();
-            if (push > 0.0D) {
-                Vector3d centre = new Vector3d();
-                for (PhysicsShip ship : spawnedShips) {
-                    centre.add(ship.getX(), ship.getY(), ship.getZ());
-                }
-                centre.div(spawnedShips.size());
-                for (PhysicsShip ship : spawnedShips) {
-                    Vector3d away = new Vector3d(ship.getX() - centre.x, ship.getY() - centre.y,
-                            ship.getZ() - centre.z);
-                    if (away.lengthSquared() > 1.0E-6D) {
-                        ship.nudge(away.normalize().mul(push));
-                    }
-                }
-            }
+        // The glue now lives on the hull.
+        for (BlockPos cell : hullGlue) {
+            glue.remove(cell);
         }
 
-        if (spawned == 0 || primaryShip == null) {
-            return new Result(null, found.size(), Reason.SPAWN_REFUSED, 0,
-                    "the server refused to spawn the ship entity", parts.size());
-        }
-
-        for (HullGraph.Bond bond : carried) {
-            glue.remove(bond);
-        }
-
-        // Remove the source blocks only after the entities exist, and only the blocks that
-        // actually became a ship. The switch goes last: removing the block that owns the block
-        // entity we are ticking is the least invasive when it happens at the very end.
-        for (BlockPos pos : taken) {
+        // Remove the source blocks only after the entity exists. The switch goes last: removing
+        // the block that owns the block entity we are ticking is the least invasive at the end.
+        for (BlockPos pos : found) {
             if (!pos.equals(switchPos)) {
                 level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2 | 16);
             }
         }
-        if (taken.contains(switchPos)) {
+        if (found.contains(switchPos)) {
             level.setBlock(switchPos, Blocks.AIR.defaultBlockState(), 2 | 16);
         }
 
-        String detail = taken.size() + " blocks assembled"
-                + (spawned > 1 ? " in " + spawned + " pieces" : "");
-        return new Result(primaryShip, taken.size(), Reason.OK, taken.size(), detail, spawned);
+        String detail = found.size() + " blocks assembled"
+                + (hullGlue.isEmpty() ? " (no glue: one block)" : " (" + hullGlue.size() + " glued cells)");
+        return new Result(ship, found.size(), Reason.OK, found.size(), detail, 1);
     }
 
     private static Result exception(Exception exception) {
@@ -316,84 +255,44 @@ public final class ShipAssembler {
             return 0;
         }
         try {
-            return floodFill(level, switchPos, backPos, front, radius, maxBlocks).size();
+            return hullCells(level, switchPos, backPos, front, radius, maxBlocks,
+                    GlueStore.get(level).all()).size();
         } catch (Exception exception) {
             AstraNautics.LOGGER.error("[astranautics] preview around {} failed", switchPos, exception);
             return 0;
         }
     }
 
-    /**
-     * Face flood fill: the switch's back neighbour, then every block that shares a face with
-     * what is already in.
-     *
-     * <p>Glue does not extend it. A build that only holds together through glue across a hole is
-     * not one contraption: with no block between the parts, each part is assembled on its own and
-     * gets its own physics. Glue holds a <em>single</em> hull together later, when blocks are
-     * knocked out of it - and it is applied before the build becomes physical.</p>
-     */
-    private static Set<BlockPos> floodFill(ServerLevel level, BlockPos switchPos, BlockPos backPos,
-                                           Direction front, int radius, int maxBlocks) {
-        // Every cell is looked at from up to six neighbours; a block lookup plus a collision
-        // shape is not free, so each answer is remembered for this assembly only.
+    /** The hull around a switch: the block behind it, plus every glued cell chained to it. */
+    private static Set<BlockPos> hullCells(ServerLevel level, BlockPos switchPos, BlockPos backPos,
+                                           Direction front, int radius, int maxBlocks,
+                                           Set<BlockPos> glued) {
+        // A block lookup plus a collision shape is not free, so each answer is remembered for
+        // this assembly only.
         Map<BlockPos, Boolean> cache = new HashMap<>();
-        java.util.function.Predicate<BlockPos> passable = pos -> {
+        double radiusSq = (double) radius * radius;
+        Predicate<BlockPos> allowed = pos -> {
             BlockPos key = pos.immutable();
             return cache.computeIfAbsent(key, at -> behind(switchPos, front, at)
+                    && at.distSqr(switchPos) <= radiusSq
                     && isAssemblable(level, at)
                     && !isForeignSwitch(level, at, switchPos));
         };
-        Set<BlockPos> found = flood(Set.of(backPos), switchPos, radius, maxBlocks, passable);
-        if (found.isEmpty()) {
-            return found;
-        }
-
-        // The switch itself is part of the structure: it is detached from the world together
-        // with the blocks, so nothing is left floating behind.
-        found.add(switchPos);
-        return found;
+        return hullCells(switchPos, backPos, glued, maxBlocks, allowed);
     }
 
     /**
-     * Splits what the fill found into one ship per face-connected piece.
+     * Pure form of {@link #hullCells(ServerLevel, BlockPos, BlockPos, Direction, int, int, Set)}:
+     * the seed is always taken (the caller has checked it), then the glue chain.
      *
-     * <p>The switch cell is <b>not</b> allowed to join pieces: a switch standing in a gap touches
-     * both piles, and that must not weld them back into one body. It belongs to the piece on its
-     * back side (or the biggest piece when the back neighbour was not part of the hull), which is
-     * also the piece that keeps the switch after assembly - the switch is inside the hull, so it
-     * travels with it.</p>
-     *
-     * <p>Pure and level-free on purpose: this is the rule the screenshot case depends on.</p>
+     * <p>No glue means {@code found == {backPos, switchPos}} - one block, exactly like the original
+     * "turn a single block into a physics contraption and build on it".</p>
      */
-    static List<Set<BlockPos>> pieces(Set<BlockPos> found, BlockPos switchPos, BlockPos backPos) {
-        Set<BlockPos> cells = new LinkedHashSet<>(found);
-        cells.remove(switchPos);
-
-        // Face contact decides what is one body. Glue is not consulted here: two parts with no
-        // block between them are two ships even if they are glued together.
-        List<Set<BlockPos>> parts = new ArrayList<>();
-        if (!cells.isEmpty()) {
-            parts.addAll(HullGraph.components(cells, List.of()));
-        }
-        if (!found.contains(switchPos)) {
-            return parts;
-        }
-
-        Set<BlockPos> owner = null;
-        for (Set<BlockPos> part : parts) {
-            if (part.contains(backPos)) {
-                owner = part;
-                break;
-            }
-        }
-        if (owner == null) {
-            if (parts.isEmpty()) {
-                parts.add(new LinkedHashSet<>());
-            }
-            owner = parts.get(0);
-        }
-        owner.add(switchPos);
-        return parts;
+    static Set<BlockPos> hullCells(BlockPos switchPos, BlockPos backPos, Set<BlockPos> glued,
+                                   int maxBlocks, Predicate<BlockPos> allowed) {
+        Set<BlockPos> found = HullGraph.gluedCluster(backPos, glued, allowed, Math.max(1, maxBlocks - 1));
+        found.add(switchPos);
+        return found;
     }
 
     /**
@@ -416,47 +315,6 @@ public final class ShipAssembler {
     private static boolean isForeignSwitch(ServerLevel level, BlockPos pos, BlockPos ownSwitch) {
         return !pos.equals(ownSwitch)
                 && level.getBlockState(pos).getBlock() instanceof PhysicsSwitchBlock;
-    }
-
-    /**
-     * Face flood fill over the same neighbourhood {@link HullGraph} uses, without a level: the
-     * caller decides which positions may be entered. Kept pure so the "only the back face joins"
-     * rule can be unit tested.
-     *
-     * <p>Only blocks that share a face join. Anything with no block between it and the build is a
-     * separate contraption with its own physics.</p>
-     *
-     * <p>The seeds are <em>not</em> checked with {@code passable}: a caller that only knows the
-     * back neighbour has already established that it is part of the hull.</p>
-     *
-     * @param origin limits the search to {@code radius} blocks around this position
-     */
-    static Set<BlockPos> flood(Set<BlockPos> seeds, BlockPos origin, int radius, int maxBlocks,
-                               java.util.function.Predicate<BlockPos> passable) {
-        Set<BlockPos> visited = new LinkedHashSet<>();
-        Deque<BlockPos> queue = new ArrayDeque<>(seeds);
-        double radiusSq = (double) radius * radius;
-
-        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
-        while (!queue.isEmpty() && visited.size() < maxBlocks) {
-            BlockPos pos = queue.poll();
-            if (!visited.add(pos)) {
-                continue;
-            }
-            for (BlockPos offset : HullGraph.FACES) {
-                cursor.set(pos.getX() + offset.getX(), pos.getY() + offset.getY(),
-                        pos.getZ() + offset.getZ());
-                if (visited.contains(cursor) || cursor.distSqr(origin) > radiusSq) {
-                    continue;
-                }
-                if (passable.test(cursor)) {
-                    // Copy: MutableBlockPos is reused for the next neighbour.
-                    queue.add(cursor.immutable());
-                }
-            }
-        }
-
-        return visited;
     }
 
     /**
