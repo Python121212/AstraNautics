@@ -14,6 +14,7 @@ import com.astranautics.physics.Aerodynamics;
 import com.astranautics.physics.ContactCache;
 import com.astranautics.physics.EngineFuel;
 import com.astranautics.item.GlueItem;
+import com.astranautics.physics.GlueCodec;
 import com.astranautics.physics.HotAir;
 import com.astranautics.physics.HullGraph;
 import com.astranautics.physics.Rotators;
@@ -31,6 +32,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.NonNullList;
+import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.IntTag;
@@ -72,6 +74,7 @@ import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix3d;
 import org.joml.Quaterniond;
 import org.joml.Vector3d;
+import org.joml.Vector3f;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -90,6 +93,9 @@ import java.util.UUID;
  */
 public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
     private static final EntityDataAccessor<String> DATA_STRUCTURE =
+            SynchedEntityData.defineId(PhysicsShip.class, EntityDataSerializers.STRING);
+    /** Glued pairs, encoded with {@link GlueCodec}: the client draws the glue marker from it. */
+    private static final EntityDataAccessor<String> DATA_GLUE =
             SynchedEntityData.defineId(PhysicsShip.class, EntityDataSerializers.STRING);
     private static final EntityDataAccessor<Float> DATA_QX =
             SynchedEntityData.defineId(PhysicsShip.class, EntityDataSerializers.FLOAT);
@@ -215,6 +221,7 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
     @Override
     protected void defineSynchedData() {
         this.entityData.define(DATA_STRUCTURE, "");
+        this.entityData.define(DATA_GLUE, "");
         this.entityData.define(DATA_QX, 0.0F);
         this.entityData.define(DATA_QY, 0.0F);
         this.entityData.define(DATA_QZ, 0.0F);
@@ -670,6 +677,8 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             }
         }
 
+        this.entityData.set(DATA_GLUE, GlueCodec.encode(this.glue));
+
         this.blockEntities.clear();
         if (tag.contains("BlockEntities", Tag.TAG_LIST)) {
             ListTag list = tag.getList("BlockEntities", Tag.TAG_COMPOUND);
@@ -773,6 +782,13 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             // The dial is a client screen; the angle it edits arrives from the synced
             // structure, and the change goes back as a packet.
             VoxelHit clientHit = this.raycastHull(player.getEyePosition(), player.getLookAngle());
+            ItemStack held = player.getItemInHand(hand);
+            if (clientHit != null && !held.isEmpty() && held.is(ModItems.GLUE.get())) {
+                BlockPos cell = clientHit.cell();
+                net.minecraftforge.fml.DistExecutor.unsafeRunWhenOn(
+                        net.minecraftforge.api.distmarker.Dist.CLIENT,
+                        () -> () -> com.astranautics.client.ClientGlueHook.note(this.getId(), cell));
+            }
             if (clientHit != null && isHullRotator(clientHit.cell())) {
                 net.minecraftforge.fml.DistExecutor.unsafeRunWhenOn(
                         net.minecraftforge.api.distmarker.Dist.CLIENT,
@@ -1871,9 +1887,48 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         return this.glue;
     }
 
-    /** Called after a bond changed; glue is saved with the entity, so there is nothing to rebuild. */
+    /**
+     * Called after a bond changed: the bonds are saved with the entity and sent to the clients,
+     * which draw the pale yellow glue marker from them.
+     */
     public void markGlueDirty() {
+        this.entityData.set(DATA_GLUE, GlueCodec.encode(this.glue));
         this.wake();
+    }
+
+    /** Raw synced glue string; the client renderer decodes it once per hull and frame. */
+    public String entityDataGlue() {
+        return this.entityData.get(DATA_GLUE);
+    }
+
+    /** True when this hull has a block at that local cell. */
+    public boolean hasCell(BlockPos cell) {
+        ShipStructure current = this.getStructure();
+        return current != null && current.voxels().containsKey(cell);
+    }
+
+    /** Glued pairs of this hull, decoded on the client from the synced data. */
+    public Set<HullGraph.Bond> glueBonds() {
+        if (this.level().isClientSide) {
+            return GlueCodec.decode(this.entityData.get(DATA_GLUE));
+        }
+        return this.glue;
+    }
+
+    /** World centre of a hull cell, for markers. */
+    public Vector3d worldCellCenter(BlockPos cell, Vector3d dest) {
+        this.voxelWorldCenter(cell, dest);
+        return dest;
+    }
+
+    /** True when this cell is one end of a glue bond. */
+    public boolean isGlued(BlockPos cell) {
+        for (HullGraph.Bond bond : this.glueBonds()) {
+            if (bond.touches(cell)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -1954,6 +2009,7 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             child.structureSyncTicks = STRUCTURE_SYNC_TICKS;
             child.structureDirty = true;
             child.indexStale = true;
+            child.markGlueDirty();
             child.wake();
 
             try {
@@ -2005,6 +2061,7 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         this.indexStale = true;
         this.setPos(this.body.position.x, this.body.position.y, this.body.position.z);
         this.updateBoundingExtents();
+        this.markGlueDirty();
         this.wake();
 
         Component message = Component.translatable("message.astranautics.ship.splits", pieces.size())
@@ -2040,7 +2097,9 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         }
         Vector3d at = new Vector3d();
         this.voxelWorldCenter(cell, at);
-        level.sendParticles(ParticleTypes.CRIT, at.x, at.y, at.z, count, 0.15D, 0.15D, 0.15D, 0.02D);
+        // Pale yellow, the same colour as the glue marker, so a click and the mark it leaves match.
+        level.sendParticles(new DustParticleOptions(new Vector3f(1.0F, 0.97F, 0.55F), 1.0F),
+                at.x, at.y, at.z, count, 0.18D, 0.18D, 0.18D, 0.01D);
     }
 
     /**
