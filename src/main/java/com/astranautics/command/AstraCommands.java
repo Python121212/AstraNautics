@@ -43,7 +43,8 @@ public final class AstraCommands {
         dispatcher.register(Commands.literal("astranautics")
                 .then(Commands.literal("diag").executes(AstraCommands::diagnose))
                 .then(Commands.literal("watch").executes(AstraCommands::watch))
-                .then(Commands.literal("pieces").executes(AstraCommands::pieces)));
+                .then(Commands.literal("pieces").executes(AstraCommands::pieces))
+                .then(Commands.literal("resplit").executes(AstraCommands::resplit)));
     }
 
     private static int diagnose(CommandContext<CommandSourceStack> context) {
@@ -165,6 +166,40 @@ public final class AstraCommands {
             player.sendSystemMessage(line);
         }
         return 1;
+    }
+
+    /**
+     * {@code /astranautics resplit} - re-checks every hull within 64 blocks right now and splits
+     * the ones that are no longer one piece.
+     *
+     * <p>The tick already does this whenever the structure changes, but a hull saved by an older
+     * version (or one that was welded by glue before an update) needs one nudge.</p>
+     */
+    private static int resplit(CommandContext<CommandSourceStack> context) {
+        ServerPlayer player = context.getSource().getPlayer();
+        if (player == null) {
+            context.getSource().sendFailure(Component.literal("run this as a player"));
+            return 0;
+        }
+        ServerLevel level = (ServerLevel) player.level();
+        int checked = 0;
+        int split = 0;
+        for (PhysicsShip ship : ShipWorld.ships(level)) {
+            if (player.distanceToSqr(ship) > 64.0D * 64.0D) {
+                continue;
+            }
+            checked++;
+            if (ship.connectedPieces().size() > 1 && ship.splitIfDisconnected(level)) {
+                split++;
+            }
+        }
+        player.sendSystemMessage(header("AstraNautics 再分割"));
+        player.sendSystemMessage(Component.literal("  剛体 " + checked + " 体を確認、"
+                + split + " 体を分割しました").withStyle(split > 0 ? ChatFormatting.GREEN : ChatFormatting.GRAY));
+        player.sendSystemMessage(Component.literal("  分かれない場合は /astranautics pieces で"
+                + " pieces=1（＝面でつながっている）か確認してください")
+                .withStyle(ChatFormatting.GRAY));
+        return split;
     }
 
     private static int watch(CommandContext<CommandSourceStack> context) {

@@ -101,15 +101,18 @@ class ShipAssemblerTest {
         assertFalse(found.contains(foreign), "the other switch is never swallowed");
     }
 
-    /** v3.27.0: a block touching the seed diagonally is part of the same contraption. */
+    /**
+     * v3.28.0: a block touching the seed only diagonally is <b>not</b> part of the contraption -
+     * there is no block between them, so it is a separate ship with its own physics.
+     */
     @Test
-    void aDiagonalContactJoinsTheFill() {
+    void aDiagonalContactDoesNotJoinTheFill() {
         Set<BlockPos> world = new HashSet<>();
         world.add(p(0, 0, 1));
-        world.add(p(0, 1, 2));      // edge contact with the seed
+        world.add(p(0, 1, 2));      // corner/edge contact only, air between
         Set<BlockPos> found = ShipAssembler.flood(Set.of(p(0, 0, 1)), p(0, 0, 0), 16, 256,
                 world::contains);
-        assertEquals(2, found.size());
+        assertEquals(1, found.size());
     }
 
     /** One block of air is still a gap, even with the 26 neighbourhood. */

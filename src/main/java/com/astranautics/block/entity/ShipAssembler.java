@@ -163,6 +163,14 @@ public final class ShipAssembler {
                 .filter(part -> part.contains(switchPos))
                 .findFirst().orElse(parts.get(0));
 
+        // Glue that ends up inside a hull now belongs to the hull. It is taken out of the world
+        // store so the marker stops drawing bonds where the blocks no longer are, and it is put
+        // back when the hull is dissolved (PhysicsShip#dissolve).
+        Set<HullGraph.Bond> carried = new LinkedHashSet<>();
+        for (Set<BlockPos> part : parts) {
+            carried.addAll(HullGraph.retain(glue.all(), part));
+        }
+
         PhysicsShip primaryShip = null;
         Set<BlockPos> taken = new LinkedHashSet<>();
         int spawned = 0;
@@ -242,6 +250,10 @@ public final class ShipAssembler {
         if (spawned == 0 || primaryShip == null) {
             return new Result(null, found.size(), Reason.SPAWN_REFUSED, 0,
                     "the server refused to spawn the ship entity", parts.size());
+        }
+
+        for (HullGraph.Bond bond : carried) {
+            glue.remove(bond);
         }
 
         // Remove the source blocks only after the entities exist, and only the blocks that
@@ -435,12 +447,12 @@ public final class ShipAssembler {
     }
 
     /**
-     * Flood fill over the same 26-neighbourhood {@link HullGraph} uses, without a level: the
+     * Face flood fill over the same neighbourhood {@link HullGraph} uses, without a level: the
      * caller decides which positions may be entered. Kept pure so the "only the back face joins"
      * rule can be unit tested.
      *
-     * <p>Edge and corner contact counts, because the original's guide says the glued blocks
-     * "plus blocks touching along diagonal edges" become one contraption.</p>
+     * <p>Only blocks that share a face join. Anything with no block between it and the build is a
+     * separate contraption with its own physics; glue is what bridges a gap.</p>
      *
      * <p>The seeds are <em>not</em> checked with {@code passable}: a caller that only knows the
      * back neighbour has already established that it is part of the hull.</p>
@@ -459,7 +471,7 @@ public final class ShipAssembler {
             if (!visited.add(pos)) {
                 continue;
             }
-            for (BlockPos offset : HullGraph.NEIGHBOURS) {
+            for (BlockPos offset : HullGraph.FACES) {
                 cursor.set(pos.getX() + offset.getX(), pos.getY() + offset.getY(),
                         pos.getZ() + offset.getZ());
                 if (visited.contains(cursor) || cursor.distSqr(origin) > radiusSq) {
