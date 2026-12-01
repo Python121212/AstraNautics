@@ -29,6 +29,10 @@ public final class AstraConfig {
     public static final ForgeConfigSpec.DoubleValue SLEEP_ANGULAR_THRESHOLD;
     public static final ForgeConfigSpec.IntValue SLEEP_TICKS;
 
+    // Hull splitting
+    /** Small velocity nudge given to each half when one hull splits into several. */
+    public static final ForgeConfigSpec.DoubleValue HULL_SPLIT_PUSH;
+
     // Collision layers
     public static final ForgeConfigSpec.BooleanValue ENABLE_SHIP_COLLISIONS;
     public static final ForgeConfigSpec.BooleanValue ENABLE_ENTITY_COLLISIONS;
@@ -124,6 +128,15 @@ public final class AstraConfig {
         SLEEP_TICKS = builder
                 .comment("Consecutive idle ticks before a ship falls asleep.")
                 .defineInRange("idleTicks", 40, 1, 400);
+        builder.pop();
+
+        builder.comment("Hull splitting: a hull is one body only while its blocks stay connected")
+                .push("hull");
+        HULL_SPLIT_PUSH = builder
+                .comment("How hard the halves are nudged apart (blocks/second) when one hull splits",
+                        "into several. Purely cosmetic: it makes the split visible instead of the",
+                        "pieces looking like they are sharing a body. Set 0 for a silent split.")
+                .defineInRange("splitPush", 0.05D, 0.0D, 2.0D);
         builder.pop();
 
         builder.comment("Collision layers").push("collisions");

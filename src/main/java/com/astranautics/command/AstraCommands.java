@@ -24,6 +24,7 @@ import net.minecraftforge.fml.common.Mod;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 /**
  * {@code /astranautics diag} — prints everything needed to explain why a structure
@@ -41,7 +42,8 @@ public final class AstraCommands {
         CommandDispatcher<CommandSourceStack> dispatcher = event.getDispatcher();
         dispatcher.register(Commands.literal("astranautics")
                 .then(Commands.literal("diag").executes(AstraCommands::diagnose))
-                .then(Commands.literal("watch").executes(AstraCommands::watch)));
+                .then(Commands.literal("watch").executes(AstraCommands::watch))
+                .then(Commands.literal("pieces").executes(AstraCommands::pieces)));
     }
 
     private static int diagnose(CommandContext<CommandSourceStack> context) {
@@ -108,6 +110,60 @@ public final class AstraCommands {
         return 1;
     }
 
+    /**
+     * {@code /astranautics pieces} - shows how many connected pieces each nearby hull is made of.
+     *
+     * <p>A hull is one rigid body only while its blocks touch face to face (or are glued). This
+     * prints the same flood fill the split logic uses, so a hull that refuses to break up can be
+     * checked without guessing: {@code pieces=1} means the blocks really are still connected, and
+     * {@code pieces=3} means the split is about to happen.</p>
+     */
+    private static int pieces(CommandContext<CommandSourceStack> context) {
+        ServerPlayer player = context.getSource().getPlayer();
+        if (player == null) {
+            context.getSource().sendFailure(Component.literal("run this as a player"));
+            return 0;
+        }
+        ServerLevel level = (ServerLevel) player.level();
+        List<PhysicsShip> ships = ShipWorld.ships(level);
+        List<Component> lines = new ArrayList<>();
+        lines.add(header("AstraNautics 剛体のピース"));
+
+        int nearby = 0;
+        for (PhysicsShip ship : ships) {
+            if (player.distanceToSqr(ship) > 64.0D * 64.0D) {
+                continue;
+            }
+            nearby++;
+            List<Set<BlockPos>> parts = ship.connectedPieces();
+            int blocks = ship.getStructure() == null ? 0 : ship.getStructure().voxels().size();
+            String sizes = parts.stream()
+                    .mapToInt(part -> part.size())
+                    .sorted()
+                    .boxed()
+                    .map(String::valueOf)
+                    .reduce((a, b) -> b + "," + a)
+                    .orElse("-");
+            ChatFormatting colour = parts.size() > 1 ? ChatFormatting.RED : ChatFormatting.GREEN;
+            lines.add(Component.literal("  #" + ship.getId() + " " + ship.blockPosition().toShortString()
+                    + " blocks=" + blocks
+                    + " pieces=" + parts.size() + " [" + sizes + "]"
+                    + " glue=" + ship.glueBonds().size()).withStyle(colour));
+        }
+
+        if (nearby == 0) {
+            lines.add(Component.literal("  64 ブロック以内に剛体がありません").withStyle(ChatFormatting.RED));
+        }
+        lines.add(Component.literal("pieces=1 ならブロックは面でつながったまま、"
+                + "2 以上なら次の tick で分割されます（接着ボンドも接続として数えます）")
+                .withStyle(ChatFormatting.GRAY));
+
+        for (Component line : lines) {
+            player.sendSystemMessage(line);
+        }
+        return 1;
+    }
+
     private static int watch(CommandContext<CommandSourceStack> context) {
         ServerPlayer player = context.getSource().getPlayer();
         if (player == null) {
@@ -124,6 +180,8 @@ public final class AstraCommands {
         return "ship " + ship.blockPosition().toShortString()
                 + " blocks=" + blocks
                 + " mass=" + String.format("%.1f", body.getMass())
+                + " pieces=" + ship.connectedPieces().size()
+                + " glue=" + ship.glueBonds().size()
                 + " sleeping=" + ship.isSleeping()
                 + " v=" + String.format("%.2f", body.linearVelocity.length());
     }

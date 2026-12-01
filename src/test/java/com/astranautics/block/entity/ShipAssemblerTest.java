@@ -159,6 +159,30 @@ class ShipAssemblerTest {
                 .filter(part -> !part.contains(own)).findFirst().orElseThrow().size());
     }
 
+    /**
+     * The same two piles, but glued before assembly: Create: Aeronautics glues the build first
+     * and the glue is what defines the contraption, so a bonded pair across the gap must come out
+     * as one body instead of two.
+     */
+    @Test
+    void glueAcrossTheGapMakesOneShip() {
+        BlockPos own = p(0, 0, 2);
+        Set<BlockPos> world = box(-3, 0, 2, -1, 1, 4);
+        world.addAll(box(1, 0, 2, 3, 1, 4));
+        world.add(own);
+        Set<BlockPos> found = ShipAssembler.flood(Set.of(p(-1, 0, 2)), own, 16, 256,
+                pos -> ShipAssembler.behind(own, Direction.NORTH, pos) && world.contains(pos));
+        found.add(own);
+
+        HullGraph.Bond bond = HullGraph.Bond.of(p(-1, 0, 2), p(1, 0, 2));
+        assertTrue(bond.distance() <= HullGraph.GLUE_REACH, "a two block jump is within reach");
+
+        assertEquals(2, ShipAssembler.pieces(found, own, p(0, 0, 3)).size(),
+                "unglued, the gap still splits the build");
+        assertEquals(1, ShipAssembler.pieces(found, own, p(0, 0, 3), List.of(bond)).size(),
+                "glue across the gap makes one ship");
+    }
+
     @Test
     void aSinglePileStaysOneShip() {
         BlockPos own = p(0, 0, 0);

@@ -16,6 +16,7 @@ import com.astranautics.physics.EngineFuel;
 import com.astranautics.item.GlueItem;
 import com.astranautics.physics.GlueCodec;
 import com.astranautics.physics.HotAir;
+import com.astranautics.physics.GlueStore;
 import com.astranautics.physics.HullGraph;
 import com.astranautics.physics.Rotators;
 import com.astranautics.physics.RpmSource;
@@ -77,6 +78,7 @@ import org.joml.Vector3d;
 import org.joml.Vector3f;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -139,6 +141,17 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
      * what keeps two parts of a hull in one piece after the blocks between them are gone.
      */
     private final Set<HullGraph.Bond> glue = new LinkedHashSet<>();
+
+    /**
+     * Set whenever the voxel set changed. The next server tick checks whether the hull is still
+     * one connected piece and splits it if not.
+     *
+     * <p>This is the rule Create: Aeronautics states in one line - "when a contraption is
+     * physically split, each half will split into its own Physics Contraption" - and it has to
+     * hold for <em>any</em> way the blocks came apart, not just for the mining path that happened
+     * to call the split first.</p>
+     */
+    private boolean splitCheckPending;
     /**
      * Live steam engines of the hull, keyed by local cell. A hull's blocks are not in the
      * world, so engines cannot run as block entities: their throttle, fuel and RPM live here
@@ -450,6 +463,13 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
     }
 
     private void tickServer(ServerLevel level) {
+        // A hull is one body only while its blocks are one connected piece. Any change to the
+        // voxel set schedules this check, so a cut made by something other than the mining path
+        // still splits the hull on the next tick.
+        if (this.splitCheckPending) {
+            this.splitCheckPending = false;
+            this.splitIfDisconnected(level);
+        }
         try {
             this.tickServerUnsafe(level);
         } catch (Exception exception) {
@@ -1861,6 +1881,10 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
                 state.getSoundType().getBreakSound(), SoundSource.BLOCKS, 1.0F, 0.9F);
         level.levelEvent(2001, dropPos, Block.getId(state));
 
+        // Glue is on the block, so it goes with the block: a bond that ends on a destroyed cell
+        // must not come back to life when the hull is dissolved somewhere else.
+        GlueStore.get(level).removeTouching(dropPos);
+
         Map<BlockPos, BlockState> voxels = new LinkedHashMap<>(current.voxels());
         voxels.remove(cell);
         if (voxels.isEmpty()) {
@@ -1872,6 +1896,7 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
 
         // Breaking the last block between two parts of a hull splits it in two, the way
         // Create: Aeronautics turns one contraption into one per disconnected piece.
+        this.splitCheckPending = true;
         List<Set<BlockPos>> pieces = HullGraph.components(voxels.keySet(), this.glue);
         if (pieces.size() > 1) {
             this.splitHull(level, voxels, pieces, dropAt);
@@ -1882,9 +1907,55 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         return true;
     }
 
+    /** Voxel set changed: the next tick verifies that the hull is still one piece. */
+    public void markSplitCheck() {
+        this.splitCheckPending = true;
+    }
+
+    /**
+     * Number of connected pieces this hull's voxels form right now.
+     *
+     * <p>Used by the server tick (to split) and by {@code /astranautics pieces} (to show the
+     * player what the physics sees). Cheap enough to call on demand: it is one flood fill.</p>
+     */
+    public List<Set<BlockPos>> connectedPieces() {
+        ShipStructure current = this.structure;
+        if (current == null) {
+            return List.of();
+        }
+        return HullGraph.components(current.voxels().keySet(), this.glue);
+    }
+
+    /** Splits the hull now if its voxels are no longer one connected piece. */
+    public boolean splitIfDisconnected(ServerLevel level) {
+        ShipStructure current = this.structure;
+        if (current == null) {
+            return false;
+        }
+        List<Set<BlockPos>> pieces = HullGraph.components(current.voxels().keySet(), this.glue);
+        if (pieces.size() <= 1) {
+            return false;
+        }
+        this.splitHull(level, current.voxels(), pieces, this.body.position);
+        return true;
+    }
+
     /** Glued pairs of cells of this hull. Mutable: the glue item edits it in place. */
     public Set<HullGraph.Bond> getGlue() {
         return this.glue;
+    }
+
+    /**
+     * Takes over the glue that was painted on the blocks before they became physical.
+     *
+     * <p>The bonds are in hull-local coordinates by the time they get here: the assembler
+     * subtracts the structure's corner. This is how a build that was glued in the world keeps its
+     * glue after the lever is pulled.</p>
+     */
+    public void adoptGlue(Collection<HullGraph.Bond> bonds) {
+        this.glue.clear();
+        this.glue.addAll(bonds);
+        this.markGlueDirty();
     }
 
     /**
@@ -1953,6 +2024,7 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         Vector3d angular = new Vector3d(this.body.angularVelocity);
         Quaterniond orientation = new Quaterniond(this.body.orientation);
         double oldBalloonVolume = Math.max(1, old.balloonVolume());
+        Vector3d pushSum = new Vector3d();
 
         for (int index = 1; index < pieces.size(); index++) {
             Set<BlockPos> cells = pieces.get(index);
@@ -1991,6 +2063,15 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             child.body.linearVelocity.set(new Vector3d(angular).cross(offset).add(linear));
             child.body.angularVelocity.set(angular);
 
+            // A small nudge apart, so a split is something the player sees rather than a
+            // silent change of the numbers behind one hull.
+            double splitPush = AstraConfig.HULL_SPLIT_PUSH.get();
+            if (splitPush > 0.0D && offset.lengthSquared() > 1.0E-6D) {
+                Vector3d outward = new Vector3d(offset).normalize().mul(splitPush);
+                child.body.linearVelocity.add(outward);
+                pushSum.add(outward);
+            }
+
             // A piece keeps the glue that is inside it, and the state of the cells it took.
             child.glue.addAll(HullGraph.retain(this.glue, cells));
             for (BlockPos pos : cells) {
@@ -2010,6 +2091,7 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             child.structureDirty = true;
             child.indexStale = true;
             child.markGlueDirty();
+            child.splitCheckPending = false;
             child.wake();
 
             try {
@@ -2024,6 +2106,11 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             level.playSound(null, lastBreakAt.x, lastBreakAt.y, lastBreakAt.z,
                     SoundEvents.STONE_BREAK, SoundSource.BLOCKS, 0.9F, 0.7F);
             this.moveRidersTo(child);
+        }
+
+        // The kept piece is nudged the other way, so the two halves visibly part.
+        if (pushSum.lengthSquared() > 1.0E-12D) {
+            this.body.linearVelocity.add(pushSum.normalize().mul(-AstraConfig.HULL_SPLIT_PUSH.get()));
         }
 
         // The piece that stays: same body, minus the cells that broke off. Momentum is not
@@ -2062,8 +2149,10 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         this.setPos(this.body.position.x, this.body.position.y, this.body.position.z);
         this.updateBoundingExtents();
         this.markGlueDirty();
+        this.splitCheckPending = false;
         this.wake();
 
+        AstraNautics.LOGGER.info("[astranautics] hull {} split into {} pieces", this.getId(), pieces.size());
         Component message = Component.translatable("message.astranautics.ship.splits", pieces.size())
                 .withStyle(ChatFormatting.GRAY);
         for (ServerPlayer nearby : level.players()) {
@@ -2127,6 +2216,7 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         this.body.setMassProperties(newMass, rebuilt.getInertiaLocal());
 
         this.structure = rebuilt;
+        this.splitCheckPending = true;
         if (this.anchored && rebuilt.anchors().isEmpty()) {
             this.anchored = false;
         }

@@ -15,6 +15,7 @@ import net.minecraft.client.renderer.RenderType;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
@@ -29,13 +30,21 @@ import java.util.Set;
 
 /**
  * The pale yellow glue marker, the way Create shows where glue is: hold glue and every bonded
- * cell of the hulls around you is outlined, a thin line runs between the two ends of each bond,
- * and the cell under the crosshair (plus the first click that is waiting for its partner) is lit
- * brighter.
+ * cell around you is outlined, a thin line runs between the two ends of each bond, and the cell
+ * under the crosshair (plus the first click that is waiting for its partner) is lit brighter.
+ *
+ * <p>Two sources are drawn, because glue can be in two places:
+ * <ul>
+ *   <li>glue on <b>ordinary blocks</b>, applied before the build is physical - that comes from
+ *       the server's {@code GlueStore} through {@link ClientGlueData};</li>
+ *   <li>glue on a <b>hull</b>, applied after assembly like the original's Honey Glue - that is
+ *       decoded from the hull's own synced data and follows the hull as it moves.</li>
+ * </ul>
+ * Both use the same colour and the same bond distance, so the marker looks the same before and
+ * after the lever is pulled.</p>
  *
  * <p>Drawn as lines in the world pass, so it costs one buffer batch per frame and nothing while
- * the glue is not in hand. Bonded cells come from the synced glue data, so the marker matches
- * exactly what the server will treat as one piece.</p>
+ * the glue is not in hand.</p>
  */
 @Mod.EventBusSubscriber(modid = AstraNautics.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
 public final class GlueHighlighter {
@@ -71,10 +80,12 @@ public final class GlueHighlighter {
         Vec3 eye = camera.getPosition();
         AABB around = new AABB(eye, eye).inflate(RANGE);
         var ships = minecraft.level.getEntitiesOfClass(PhysicsShip.class, around);
-        if (ships.isEmpty()) {
+        Set<HullGraph.Bond> worldBonds = ClientGlueData.bonds();
+        if (ships.isEmpty() && worldBonds.isEmpty()) {
             return;
         }
 
+        // Hovered cell: a hull voxel or an ordinary block, whichever the crosshair is on.
         int hoveredShip = -1;
         BlockPos hoveredCell = null;
         if (minecraft.hitResult instanceof EntityHitResult entityHit
@@ -85,6 +96,8 @@ public final class GlueHighlighter {
                 hoveredCell = cell;
             }
         }
+        BlockPos hoveredBlock = minecraft.hitResult instanceof BlockHitResult blockHit
+                ? blockHit.getBlockPos() : null;
 
         MultiBufferSource.BufferSource buffers = minecraft.renderBuffers().bufferSource();
         VertexConsumer lines = buffers.getBuffer(RenderType.LINES);
@@ -92,6 +105,26 @@ public final class GlueHighlighter {
         pose.pushPose();
         pose.translate(-eye.x, -eye.y, -eye.z);
         Matrix4f matrix = pose.last().pose();
+
+        // Glue on ordinary blocks: drawn in world coordinates, so it stays where it was painted.
+        for (HullGraph.Bond bond : worldBonds) {
+            boxWorld(lines, pose, bond.a(), BOND_R, BOND_G, BOND_B, BOND_A);
+            boxWorld(lines, pose, bond.b(), BOND_R, BOND_G, BOND_B, BOND_A);
+            linkWorld(lines, matrix, centerOf(bond.a()), centerOf(bond.b()), LINK_R, LINK_G, LINK_B, LINK_A);
+        }
+        if (hoveredBlock != null && ClientGlueData.isBonded(hoveredBlock)) {
+            boxWorld(lines, pose, hoveredBlock, HOT_R, HOT_G, HOT_B, HOT_A);
+        }
+        if (ClientGlueHook.isWorldSelection()) {
+            BlockPos pending = ClientGlueHook.selectedCell();
+            if (pending != null) {
+                boxWorld(lines, pose, pending, HOT_R, HOT_G, HOT_B, HOT_A);
+                if (hoveredBlock != null && !hoveredBlock.equals(pending)) {
+                    linkWorld(lines, matrix, centerOf(pending), centerOf(hoveredBlock),
+                            LINK_R, LINK_G, LINK_B, LINK_A);
+                }
+            }
+        }
 
         Vector3d center = new Vector3d();
         for (PhysicsShip ship : ships) {
@@ -104,7 +137,7 @@ public final class GlueHighlighter {
             if (ship.getId() == hoveredShip && hoveredCell != null) {
                 box(lines, pose, ship, hoveredCell, center, HOT_R, HOT_G, HOT_B, HOT_A);
             }
-            if (ship.getId() == ClientGlueHook.selectedShipId()) {
+            if (!ClientGlueHook.isWorldSelection() && ship.getId() == ClientGlueHook.selectedShipId()) {
                 BlockPos pending = ClientGlueHook.selectedCell();
                 if (pending != null) {
                     box(lines, pose, ship, pending, center, HOT_R, HOT_G, HOT_B, HOT_A);
@@ -128,12 +161,18 @@ public final class GlueHighlighter {
             return;
         }
         ship.worldCellCenter(cell, scratch);
-        AABB box = new AABB(scratch.x - 0.5D, scratch.y - 0.5D, scratch.z - 0.5D,
-                scratch.x + 0.5D, scratch.y + 0.5D, scratch.z + 0.5D).inflate(0.004D);
-        LevelRenderer.renderLineBox(pose, lines, box, red, green, blue, alpha);
+        LevelRenderer.renderLineBox(pose, lines,
+                cube(scratch.x, scratch.y, scratch.z).inflate(0.004D), red, green, blue, alpha);
     }
 
-    /** The thin line from one end of a bond to the other. */
+    /** Thin outline of one block of the world. */
+    private static void boxWorld(VertexConsumer lines, PoseStack pose, BlockPos cell,
+                                 float red, float green, float blue, float alpha) {
+        LevelRenderer.renderLineBox(pose, lines,
+                new AABB(cell).inflate(0.004D), red, green, blue, alpha);
+    }
+
+    /** The thin line from one end of a bond to the other, for a hull cell. */
     private static void link(VertexConsumer lines, Matrix4f matrix, PhysicsShip ship,
                              HullGraph.Bond bond, Vector3d scratch,
                              float red, float green, float blue, float alpha) {
@@ -143,15 +182,37 @@ public final class GlueHighlighter {
         Vector3d from = new Vector3d();
         ship.worldCellCenter(bond.a(), from);
         ship.worldCellCenter(bond.b(), scratch);
-        Vector3f direction = new Vector3f((float) (scratch.x - from.x),
-                (float) (scratch.y - from.y), (float) (scratch.z - from.z));
+        line(lines, matrix, from.x, from.y, from.z, scratch.x, scratch.y, scratch.z,
+                red, green, blue, alpha);
+    }
+
+    /** The thin line from one end of a bond to the other, for blocks of the world. */
+    private static void linkWorld(VertexConsumer lines, Matrix4f matrix, Vector3d from, Vector3d to,
+                                  float red, float green, float blue, float alpha) {
+        line(lines, matrix, from.x, from.y, from.z, to.x, to.y, to.z, red, green, blue, alpha);
+    }
+
+    private static void line(VertexConsumer lines, Matrix4f matrix,
+                             double ax, double ay, double az, double bx, double by, double bz,
+                             float red, float green, float blue, float alpha) {
+        Vector3f direction = new Vector3f(
+                (float) (bx - ax), (float) (by - ay), (float) (bz - az));
         if (direction.lengthSquared() < 1.0E-6F) {
             return;
         }
         direction.normalize();
-        lines.vertex(matrix, (float) from.x, (float) from.y, (float) from.z)
+        lines.vertex(matrix, (float) ax, (float) ay, (float) az)
                 .color(red, green, blue, alpha).normal(direction.x, direction.y, direction.z).endVertex();
-        lines.vertex(matrix, (float) scratch.x, (float) scratch.y, (float) scratch.z)
+        lines.vertex(matrix, (float) bx, (float) by, (float) bz)
                 .color(red, green, blue, alpha).normal(direction.x, direction.y, direction.z).endVertex();
+    }
+
+    /** Centre of a world block, as a scratch vector. */
+    private static Vector3d centerOf(BlockPos cell) {
+        return new Vector3d(cell.getX() + 0.5D, cell.getY() + 0.5D, cell.getZ() + 0.5D);
+    }
+
+    private static AABB cube(double x, double y, double z) {
+        return new AABB(x - 0.5D, y - 0.5D, z - 0.5D, x + 0.5D, y + 0.5D, z + 0.5D);
     }
 }

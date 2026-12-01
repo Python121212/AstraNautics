@@ -20,7 +20,7 @@ import java.util.function.Supplier;
  * are the steering keys of the player riding this hull".
  */
 public final class PhysicsNetwork {
-    private static final String PROTOCOL = "1";
+    private static final String PROTOCOL = "2";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(new ResourceLocation(AstraNautics.MODID, "physics"))
@@ -48,6 +48,11 @@ public final class PhysicsNetwork {
                 .encoder(ControlInput::encode)
                 .decoder(ControlInput::decode)
                 .consumerMainThread(ControlInput::handle)
+                .add();
+        CHANNEL.messageBuilder(GlueSync.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(GlueSync::encode)
+                .decoder(GlueSync::decode)
+                .consumerMainThread(GlueSync::handle)
                 .add();
     }
 

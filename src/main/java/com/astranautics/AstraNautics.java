@@ -9,8 +9,10 @@ import com.astranautics.physics.ShipWorld;
 import com.astranautics.item.GlueItem;
 import com.astranautics.physics.VoxelMining;
 import com.astranautics.item.ModItems;
+import com.astranautics.network.GlueSync;
 import com.astranautics.network.PhysicsNetwork;
 import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.server.ServerStoppedEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.eventbus.api.IEventBus;
@@ -48,6 +50,18 @@ public class AstraNautics {
 
         MinecraftForge.EVENT_BUS.register(this);
         MinecraftForge.EVENT_BUS.register(ShipPhysicsTicker.class);
+    }
+
+    /** Keeps the glue marker of every player in sync with what the server has stored. */
+    @SubscribeEvent
+    public void onServerTick(TickEvent.ServerTickEvent event) {
+        if (event.phase != TickEvent.Phase.END) {
+            return;
+        }
+        var server = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
+        if (server != null && server.getTickCount() % 20 == 0) {
+            GlueSync.tick(server);
+        }
     }
 
     @SubscribeEvent
