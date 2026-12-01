@@ -71,10 +71,16 @@ class GlueRangeTest {
     }
 
     @Test
-    void airIsNeverGlued() {
+    void aGapStopsTheRange() {
+        // The end click landed on a broken block: the far side is not a start point, so the range
+        // is only what the first click actually reaches.
         Set<BlockPos> build = Set.of(p(0, 0, 0), p(2, 0, 0));
         Set<BlockPos> cells = GlueRange.resolve(p(0, 0, 0), p(2, 0, 0), build::contains, 4096);
-        assertEquals(1, cells.size(), "the gap is air, so the far block is unreachable");
+        assertEquals(2, cells.size(), "both ends are real blocks, so both are glued");
+
+        Set<BlockPos> oneSide = Set.of(p(0, 0, 0));
+        Set<BlockPos> only = GlueRange.resolve(p(0, 0, 0), p(2, 0, 0), oneSide::contains, 4096);
+        assertEquals(Set.of(p(0, 0, 0)), only, "the gap is air, so nothing beyond it is glued");
     }
 
     @Test
