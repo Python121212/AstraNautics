@@ -16,6 +16,8 @@ import com.astranautics.physics.EngineFuel;
 import com.astranautics.item.GlueItem;
 import com.astranautics.physics.GlueCodec;
 import com.astranautics.physics.HotAir;
+import com.astranautics.physics.DissolvePlacement;
+import com.astranautics.physics.GlueRange;
 import com.astranautics.physics.GlueStore;
 import com.astranautics.physics.GridAlignment;
 import com.astranautics.physics.HullGraph;
@@ -182,6 +184,11 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
     };
     /** Remaining ticks during which the structure is (re)sent, so late tracking still receives it. */
     private int structureSyncTicks;
+    /**
+     * Client only: the structure just changed, so the centre of mass moved and the entity's own
+     * position moved with it. The render origin has to snap, or the hull slides for a tick.
+     */
+    private boolean structureSnapPending;
     /**
      * Half extents of the world-space bounding box, derived from the structure and rotation.
      * Created lazily: {@code Entity}'s constructor calls {@code setPos -> makeBoundingBox}
@@ -435,6 +442,10 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             this.structure = ShipStructureCodec.decode(this.entityData.get(DATA_STRUCTURE));
             this.indexStale = true;
             this.updateBoundingExtents();
+            // Adding or removing a block moves the hull's centre of mass, and the entity position
+            // is the centre of mass: without this the whole ship is drawn sliding from the old
+            // position to the new one for a tick, which reads as "the hull moved".
+            this.structureSnapPending = true;
         }
     }
 
@@ -443,6 +454,14 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         super.tick();
 
         if (this.level().isClientSide) {
+            if (this.structureSnapPending) {
+                this.structureSnapPending = false;
+                // Snap the values the renderer interpolates from, so the blocks of the new
+                // structure are drawn exactly where the server put them.
+                this.xo = this.getX();
+                this.yo = this.getY();
+                this.zo = this.getZ();
+            }
             this.previousClientOrientation.set(this.currentClientOrientation);
             this.currentClientOrientation.set(readSyncedOrientation());
             this.clientOrientationKnown = true;
@@ -654,6 +673,30 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         return true;
     }
 
+    private static BlockPos minCorner(Collection<BlockPos> cells) {
+        int x = Integer.MAX_VALUE;
+        int y = Integer.MAX_VALUE;
+        int z = Integer.MAX_VALUE;
+        for (BlockPos cell : cells) {
+            x = Math.min(x, cell.getX());
+            y = Math.min(y, cell.getY());
+            z = Math.min(z, cell.getZ());
+        }
+        return new BlockPos(x, y, z);
+    }
+
+    private static BlockPos maxCorner(Collection<BlockPos> cells) {
+        int x = Integer.MIN_VALUE;
+        int y = Integer.MIN_VALUE;
+        int z = Integer.MIN_VALUE;
+        for (BlockPos cell : cells) {
+            x = Math.max(x, cell.getX());
+            y = Math.max(y, cell.getY());
+            z = Math.max(z, cell.getZ());
+        }
+        return new BlockPos(x, y, z);
+    }
+
     /**
      * Disassembly: put the blocks back, or refuse and stay physical when the hull is not square
      * to the grid (the original's behaviour).
@@ -684,13 +727,29 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             // Where each cell actually lands, so the glue can go back on the blocks.
             Map<BlockPos, BlockPos> placement = new LinkedHashMap<>();
 
-            for (Map.Entry<BlockPos, BlockState> entry : this.structure.voxels().entrySet()) {
-                this.structure.localCenterRelativeToCom(entry.getKey(), local);
+            // The whole shape goes back, not "whatever fits": if the cells it would land in are
+            // taken (grass, flowers, snow, a rail, another build), the structure is lifted until
+            // it fits, so it ends up standing in the air just above instead of flattening them.
+            for (BlockPos cell : this.structure.voxels().keySet()) {
+                this.structure.localCenterRelativeToCom(cell, local);
                 rotation.transform(local, world);
                 world.add(this.body.position);
+                placement.put(cell, BlockPos.containing(world.x, world.y, world.z));
+            }
+            int lift = DissolvePlacement.lift(placement.values(),
+                    at -> DissolvePlacement.clear(level.getBlockState(at)));
+            if (lift > 0) {
+                placement.replaceAll((cell, target) -> target.above(lift));
+                AstraNautics.LOGGER.info("[astranautics] hull {} restored {} blocks higher to keep "
+                        + "what was underneath", this.getId(), lift);
+            } else if (lift < 0) {
+                // Nowhere to put all of it: place what fits and drop the rest, as before.
+                AstraNautics.LOGGER.info("[astranautics] hull {} has no clear spot within {} blocks; "
+                        + "restoring what fits", this.getId(), DissolvePlacement.MAX_LIFT);
+            }
 
-                BlockPos target = BlockPos.containing(world.x, world.y, world.z);
-                placement.put(entry.getKey(), target);
+            for (Map.Entry<BlockPos, BlockState> entry : this.structure.voxels().entrySet()) {
+                BlockPos target = placement.get(entry.getKey());
                 BlockState state = entry.getValue();
                 CompoundTag storedData = this.blockEntities.get(entry.getKey());
                 if (state.getBlock() instanceof HookBlock) {
@@ -729,11 +788,18 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             // that was glued before assembly is still glued after disassembly (and the marker
             // shows it again at the right place).
             GlueStore store = GlueStore.get(level);
+            Set<BlockPos> gluedBlocks = new LinkedHashSet<>();
             for (BlockPos cell : this.glue) {
                 BlockPos placed = placement.get(cell);
                 if (placed != null) {
-                    store.add(placed);
+                    gluedBlocks.add(placed);
                 }
+            }
+            if (!gluedBlocks.isEmpty()) {
+                // One range around everything the hull had glued: the loops, planks and struts of
+                // one build, still one marked area after it comes apart.
+                store.addRange(new GlueRange(minCorner(gluedBlocks), maxCorner(gluedBlocks),
+                        gluedBlocks));
             }
             this.glue.clear();
             this.structure = null;
@@ -899,6 +965,14 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             // The dial is a client screen; the angle it edits arrives from the synced
             // structure, and the change goes back as a packet.
             VoxelHit clientHit = this.raycastHull(player.getEyePosition(), player.getLookAngle());
+            ItemStack heldClient = player.getItemInHand(hand);
+            if (clientHit != null && !heldClient.isEmpty() && heldClient.is(ModItems.GLUE.get())) {
+                // Mirror the half-made glue range so the marker can draw the box.
+                BlockPos cell = clientHit.cell();
+                net.minecraftforge.fml.DistExecutor.unsafeRunWhenOn(
+                        net.minecraftforge.api.distmarker.Dist.CLIENT,
+                        () -> () -> com.astranautics.client.ClientGlueSelection.note(this.getId(), cell));
+            }
             if (clientHit != null && isHullRotator(clientHit.cell())) {
                 net.minecraftforge.fml.DistExecutor.unsafeRunWhenOn(
                         net.minecraftforge.api.distmarker.Dist.CLIENT,
@@ -1990,7 +2064,7 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
 
         // Glue is on the block, so it goes with the block: a bond that ends on a destroyed cell
         // must not come back to life when the hull is dissolved somewhere else.
-        GlueStore.get(level).remove(dropPos);
+        GlueStore.get(level).removeCells(java.util.Set.of(dropPos));
 
         Map<BlockPos, BlockState> voxels = new LinkedHashMap<>(current.voxels());
         voxels.remove(cell);
@@ -2127,6 +2201,37 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
     /** True when this cell was painted with glue. */
     public boolean isGlued(BlockPos cell) {
         return this.glueCells().contains(cell);
+    }
+
+    /**
+     * Takes the glue off around one cell (a left click with glue in hand).
+     *
+     * <p>A hull's glue is a set of cells without the ranges it came from, so the closest thing to
+     * "remove that range" is to peel the glued cells within {@link HullGraph#GLUE_REACH} of the
+     * click - the same reach that holds them together.</p>
+     *
+     * @return how many cells stopped being glued
+     */
+    public int scrapeGlue(ServerLevel level, @Nullable BlockPos cell) {
+        if (cell == null || this.glue.isEmpty()) {
+            return 0;
+        }
+        Set<BlockPos> doomed = new LinkedHashSet<>();
+        for (BlockPos glued : this.glue) {
+            if (HullGraph.withinReach(glued, cell)) {
+                doomed.add(glued);
+            }
+        }
+        if (doomed.isEmpty()) {
+            return 0;
+        }
+        this.glue.removeAll(doomed);
+        this.markGlueDirty();
+        Vector3d at = new Vector3d();
+        this.voxelWorldCenter(cell, at);
+        level.playSound(null, at.x, at.y, at.z, SoundEvents.SLIME_BLOCK_BREAK,
+                SoundSource.PLAYERS, 0.6F, 1.3F);
+        return doomed.size();
     }
 
     /**
@@ -2631,6 +2736,28 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         if (attacker == null && direct == null) {
             // Environmental damage: the structure is indestructible.
             return false;
+        }
+
+        // Glue in hand: a left click scrapes the glue off, it never shoves the ship.
+        if (attacker instanceof Player glueUser) {
+            ItemStack glueStack = glueUser.getMainHandItem();
+            if (!glueStack.isEmpty() && glueStack.is(ModItems.GLUE.get())) {
+                BlockPos cell = this.raycastCell(glueUser.getEyePosition(), glueUser.getLookAngle());
+                if (cell == null) {
+                    cell = this.nearestSurfaceVoxel(
+                            new Vector3d(glueUser.getX(), glueUser.getEyeY(), glueUser.getZ()));
+                }
+                int removed = this.scrapeGlue(level, cell);
+                if (removed > 0) {
+                    glueUser.displayClientMessage(Component.translatable(
+                                    "message.astranautics.glue.erased", removed)
+                            .withStyle(ChatFormatting.YELLOW), true);
+                    // Glue came off: this click was scraping, not punching.
+                    return true;
+                }
+                // Nothing glued there - fall through so the ship can still be punched. The
+                // message would be noise on every swing, so it is only shown on the block path.
+            }
         }
 
         // While the player holds the attack button the hull is being mined: do not

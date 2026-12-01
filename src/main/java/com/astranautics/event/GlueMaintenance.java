@@ -1,8 +1,14 @@
 package com.astranautics.event;
 
 import com.astranautics.AstraNautics;
+import com.astranautics.item.GlueItem;
+import com.astranautics.item.ModItems;
 import com.astranautics.physics.GlueStore;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraftforge.event.entity.player.PlayerInteractEvent;
 import net.minecraftforge.event.level.BlockEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
@@ -26,7 +32,44 @@ public final class GlueMaintenance {
     @SubscribeEvent
     public static void onBlockBroken(BlockEvent.BreakEvent event) {
         if (event.getLevel() instanceof ServerLevel level) {
-            GlueStore.get(level).remove(event.getPos());
+            GlueStore.get(level).removeCells(java.util.Set.of(event.getPos()));
         }
+    }
+
+    /**
+     * Left-click with glue on a glued block takes that range off again - the original's removal
+     * gesture, and it costs no durability.
+     *
+     * <p>The click is cancelled on both sides: with glue in hand the player is scraping, not
+     * mining, so the block must not start breaking and the hull must not be punched.</p>
+     */
+    @SubscribeEvent
+    public static void onLeftClickBlock(PlayerInteractEvent.LeftClickBlock event) {
+        Player player = event.getEntity();
+        ItemStack held = player.getItemInHand(event.getHand());
+        if (!held.is(ModItems.GLUE.get())) {
+            return;
+        }
+        BlockPos pos = event.getPos();
+        if (event.getLevel() instanceof ServerLevel level) {
+            if (!GlueStore.get(level).isGluedAt(pos)) {
+                // Nothing glued here: the click is an ordinary swing, so mining still works with
+                // the glue in hand.
+                return;
+            }
+            event.setCanceled(true);
+            GlueItem.scrape(level, player, pos);
+            return;
+        }
+        if (clientGlued.test(pos)) {
+            event.setCanceled(true);
+        }
+    }
+
+    /** Client-only probe for "is this block glued", installed at client setup. */
+    private static java.util.function.Predicate<BlockPos> clientGlued = pos -> false;
+
+    public static void setClientGlued(java.util.function.Predicate<BlockPos> check) {
+        clientGlued = check == null ? pos -> false : check;
     }
 }

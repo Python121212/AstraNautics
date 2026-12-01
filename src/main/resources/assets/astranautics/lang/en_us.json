@@ -121,12 +121,15 @@
   "ponder.astranautics.glue.title.0": "Breaks apart",
   "ponder.astranautics.glue.body.0": "A physical hull is one ship only while its blocks **share faces**. Break a thin section and everything past it becomes a ship of its own, keeping its speed and spin.",
   "ponder.astranautics.glue.title.1": "Glue holds it together",
-  "ponder.astranautics.glue.body.1": "Glue is a **brush**: one right-click paints the blocks around the click, and every painted cell sticks to the others within 4 blocks. Paint before the lever is pulled and the painted area becomes **one ship**. Sneak + right-click peels the same area off again.",
+  "ponder.astranautics.glue.body.1": "Glue is a **range**: right-click the block that starts it, right-click the block that ends it, and every block inside that box that touches an end is glued. Paint before the lever is pulled and the painted area becomes **one ship**. **Left-click** a glued block to peel the range off again - that costs no durability.",
   "message.astranautics.reason.no_back": "Nothing on the back of the switch (the lever face is the front; the back is the face it was placed against)",
   "ponder.astranautics.physics_switch.title.2": "Only the back side becomes physical",
   "ponder.astranautics.physics_switch.body.2": "The lever face is the **front**; the face it was placed against is the **back**. Only blocks on the **back side (and the switch's own layer)** are assembled, and **parts that are not connected become separate bodies** - the switch itself never bridges two piles.",
   "message.astranautics.ship.misaligned": "Physics OFF failed: the hull is not aligned to the block grid. Level it and line it up with the blocks, then try again.",
   "message.astranautics.physics_switch.assembled_pieces": "Physics ON - %s block(s) in %s separate bodies (no block between them, so each has its own physics)",
   "message.astranautics.glue.painted": "Painted glue on %s blocks",
-  "message.astranautics.glue.erased": "Scraped glue off %s blocks"
+  "message.astranautics.glue.erased": "Scraped glue off %s blocks",
+  "message.astranautics.glue.start": "Range start: (%s, %s, %s) - right-click the other end",
+  "message.astranautics.glue.glued": "Glued %s blocks (%s in the range)",
+  "message.astranautics.glue.too_big": "That range is too big (at most %s blocks)"
 }

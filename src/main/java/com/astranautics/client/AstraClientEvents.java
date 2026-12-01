@@ -16,4 +16,11 @@ public final class AstraClientEvents {
     public static void registerRenderers(EntityRenderersEvent.RegisterRenderers event) {
         event.registerEntityRenderer(ModEntities.PHYSICS_SHIP.get(), PhysicsShipRenderer::new);
     }
+
+    @SubscribeEvent
+    public static void clientSetup(net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent event) {
+        // Left-clicking with glue on a glued block peels the glue instead of mining: the client
+        // has to know which blocks are glued to swallow exactly those clicks.
+        com.astranautics.event.GlueMaintenance.setClientGlued(ClientGlueData::isGlued);
+    }
 }

@@ -216,9 +216,7 @@ public final class ShipAssembler {
         }
 
         // The glue now lives on the hull.
-        for (BlockPos cell : hullGlue) {
-            glue.remove(cell);
-        }
+        glue.removeCells(hullGlue);
 
         // Remove the source blocks only after the entity exists. The switch goes last: removing
         // the block that owns the block entity we are ticking is the least invasive at the end.

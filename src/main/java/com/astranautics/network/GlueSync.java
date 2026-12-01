@@ -62,6 +62,8 @@ public record GlueSync(String payload) {
         for (ServerLevel level : server.getAllLevels()) {
             for (ServerPlayer player : level.players()) {
                 if (player.tickCount % 20 == 0) {
+                    // The original cancels a half-made range when the item in hand changes.
+                    com.astranautics.item.GlueItem.forgetIfNotHolding(player);
                     send(player);
                 }
             }

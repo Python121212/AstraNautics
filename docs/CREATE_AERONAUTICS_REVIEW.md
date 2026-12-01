@@ -631,3 +631,51 @@ F    = q·liftGain·2s√(1−s²)·n_perp − q·dragGain·(0.08+s²)·v̂
 * `ShipAssemblerTest.noGlueTakesOnlyTheBlockBehindTheLever` / `glueBringsThePaintedBuild` /
   `unpaintedNeighboursStayInTheWorld` / `paintNearTheLeverJoinsWithoutPaintingTheLeverBlock`
 * `GlueCodecTest`（セル形式の往復・旧 pair の読み替え・箱の上限）
+
+## 16. v3.32.0 で本家仕様に合わせ直したこと（接着剤は**範囲指定**、増築と分解）
+
+### 16.1 なぜ作り直したか
+
+v3.30.0 は「本家の Super Glue はエリア塗りブラシ」と解釈して 1 クリックのブラシを実装しましたが、
+Create 0.5.x の Super Glue は**範囲指定**です。**始点**と**終点**を右クリックして箱を決め、その箱の
+中で**始点か終点につながっている**ブロックが接着されます（参考:
+[Create MOD解説 その他](https://hinokumayui.hatenablog.com/entry/create_19/other)、Create 0.5.0 の
+超粘着剤）。あわせて、プレイ中に挙がった 2 つの不具合（**増築すると船が動く**、**分解すると草が
+消える**）を直しました。
+
+### 16.2 本家との対応
+
+| 本家 Create 0.5.x | 本 MOD v3.32.0 |
+| --- | --- |
+| 始点を右クリック → 終点を右クリックで範囲 | 同じ（`GlueItem.click`）。耐久 1 消費 |
+| 範囲は**箱**（始点と終点の各軸 min..max） | `GlueRange`。体積上限 32,768 |
+| **範囲内 + 始点か終点と面でつながる**ブロックが対象 | `GlueRange.resolve` の BFS（面隣接のみ） |
+| 空気・あたり判定の無いブロックは対象外 | `isSolid` で弾く |
+| 接着範囲の**削除は左クリック**、耐久は減らない | `GlueMaintenance.onLeftClickBlock` → `GlueStore.removeContaining` |
+| 持ち替えると範囲指定はキャンセル | `GlueItem.forgetIfNotHolding`（サーバー）＋ クライアントは手に持っている間だけ表示 |
+| 設置物（松明・レール）は依存先が対象なら一緒に接着 | **未対応**（設置物は空気扱い＝接着対象外）。次版で検討 |
+| 後から置いたブロックも条件を満たせば接着 | **未対応**（グルーは組み立て時にセルへ移るため）。次版で検討 |
+
+### 16.3 実装
+
+* `GlueRange`（新規）: `first` / `second` / `cells`。`resolve` は箱で絞ってから面隣接 BFS。
+* `GlueStore`: **範囲のリスト**を持つ `SavedData`（`astranautics_glue`）。`addRange` /
+  `removeContaining` / `removeCells` / `isGluedAt` / `near`。旧セーブのセル列は 1 セルの範囲として
+  読み込みます。
+* `GlueItem`: `pendingStart`（プレイヤーごと、200 tick で失効）＋ 耐久 256。クリックは
+  `click(...)` 1 本で、物理化前のブロック（`GlueStore`）と物理化後の船体（`HullGraph` のセル集合）
+  の両方を扱います。削除は `scrape(...)`。
+* `GlueMaintenance`: 左クリックで範囲を撤去（両側でキャンセル＝掘削もパンチも始めない）。
+* `ClientGlueSelection`（新規）: クライアント側の始点ミラー。`GlueHighlighter` は始点を明るい黄色、
+  カーソル下までの**箱の 12 本の辺**をうすい黄色で描きます。
+* `PhysicsShip`: 左手のグルーでのクリックは**パンチせず剥がす**（`scrapeGlue`、`GLUE_REACH` 以内）。
+* `applyVoxels` はそのまま（重心の移動は物理的に正しい）。**描画**側で、`DATA_STRUCTURE` を受け取った
+  tick に補間値をスナップさせ、増築時に船が滑って見える現象を解消しました。
+* `DissolvePlacement`（新規）: 戻す先が**空気か液体**でなければ、構造**全体**を上へずらす
+  （最大 8 ブロック）。草・花・雪などを潰しません。
+
+### 16.4 検証
+
+* `GlueRangeTest`（箱全体・端から届く範囲・箱外は塗らない・空気は塗らない・体積上限）
+* `DissolvePlacementTest`（障害物なし・草 1 つ・最小リフト・降参・空）
+* `GlueBrushTest` は削除（ブラシ自体が無くなったため）

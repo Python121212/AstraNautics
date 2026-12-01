@@ -3,7 +3,7 @@ package com.astranautics.item;
 import com.astranautics.block.entity.ShipAssembler;
 import com.astranautics.entity.PhysicsShip;
 import com.astranautics.network.GlueSync;
-import com.astranautics.physics.GlueBrush;
+import com.astranautics.physics.GlueRange;
 import com.astranautics.physics.GlueStore;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -18,49 +18,77 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.UseOnContext;
 
-import java.util.LinkedHashSet;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
-import java.util.function.Consumer;
-import java.util.function.Supplier;
+import java.util.UUID;
 
 /**
- * Glue, used the way the original uses Super Glue: <b>a brush over an area, before the build is
- * physical</b>.
+ * Super Glue, used the way the original (Create 0.5.x) uses it: <b>mark a range with two clicks,
+ * before the build becomes physical</b>.
  *
- * <p>Right-click a block and the brush paints the area around the click, following the shape the
- * blocks form (see {@link GlueBrush}), so gluing a wing is one motion. Sneak + right-click peels the same area off again. Every painted
- * block is bonded to every other painted block within {@link com.astranautics.physics.HullGraph#GLUE_REACH}
- * blocks, and the Physics Assembler turns "the block behind the lever plus its glued chain" into a
- * single hull, so a build that would otherwise come apart across a gap stays one ship.</p>
+ * <ul>
+ *   <li>right-click the block that starts the range, right-click the block that ends it - every
+ *       block inside that box that is connected to either end is glued;</li>
+ *   <li><b>left-click</b> a glued block to take that range off again (free, no durability);</li>
+ *   <li>marking a range costs one durability; changing the held item cancels a half-made
+ *       range.</li>
+ * </ul>
  *
- * <p>No glue at all is a valid build too: the lever then makes exactly <b>one block</b> physical
- * and you build onto that block by clicking it, one block at a time - the way the original lets you
- * start from nothing. Glue is what makes several blocks move as one from the start.</p>
- *
- * <p>Glue also works on a hull that is already physical (the original's Honey Glue role): the hit
- * test for that lives in {@link PhysicsShip#interact}, because a hull is an entity and no block
- * ever sees the click. Both paths share the same brush, the same reach and the same sneak-to-scrape
- * behaviour.</p>
+ * <p>The Physics Assembler then takes the block behind its lever plus everything glued to it, so a
+ * painted build becomes one ship and an unpainted one is a single block. Glue also works on a hull
+ * that is already physical (the original's Honey Glue role): the hit test for that lives in
+ * {@link PhysicsShip#interact}, because a hull is an entity and no block ever sees the click.</p>
  */
 public class GlueItem extends Item {
-    /** One charge per brush stroke, whatever the area - a stroke is a stroke. */
+    /** Durability per marked range; removal is free, as in the original. */
     private static final int DURABILITY = 256;
+
+    /** Ticks a start click waits for its end click. */
+    private static final int SELECTION_TICKS = 200;
+
+    /** Half-made ranges, per player. */
+    private static final Map<UUID, Selection> SELECTIONS = new HashMap<>();
+
+    /** {@code owner} of a selection that is on ordinary blocks of the world. */
+    public static final int WORLD = -1;
+
+    private record Selection(int owner, BlockPos first, long tick) {
+    }
 
     public GlueItem() {
         super(new Properties().stacksTo(1).durability(DURABILITY));
     }
 
-    /** Kept for the server-start hook: the brush holds no per-player state any more. */
+    /** Forgets every half-made range (server start / reload). */
     public static void clearSelections() {
+        SELECTIONS.clear();
     }
 
     /**
-     * Right-click with glue on a <b>block of the world</b>, before the build is physical.
-     *
-     * <p>This is the normal way to use glue: the painted cells are stored per dimension, the
-     * assembler turns them into the glue of the hull it builds, and they are still there after the
-     * hull is dissolved back into blocks.</p>
+     * Drops the half-made range of a player who is no longer holding glue: the original cancels a
+     * selection when the item in hand changes.
      */
+    public static void forgetIfNotHolding(Player player) {
+        boolean holding = player.getMainHandItem().is(ModItems.GLUE.get())
+                || player.getOffhandItem().is(ModItems.GLUE.get());
+        if (!holding) {
+            SELECTIONS.remove(player.getUUID());
+        }
+    }
+
+    /** The block a player has marked as the start of a range, or {@code null}. */
+    public static BlockPos pendingStart(Player player) {
+        Selection selection = SELECTIONS.get(player.getUUID());
+        return selection == null ? null : selection.first();
+    }
+
+    /** The hull a pending selection belongs to, or {@link #WORLD}. */
+    public static int pendingOwner(Player player) {
+        Selection selection = SELECTIONS.get(player.getUUID());
+        return selection == null ? WORLD : selection.owner();
+    }
+
     @Override
     public InteractionResult useOn(UseOnContext context) {
         Player player = context.getPlayer();
@@ -68,7 +96,11 @@ public class GlueItem extends Item {
             return InteractionResult.PASS;
         }
         if (context.getLevel().isClientSide()) {
-            // The preview is drawn from the crosshair by GlueHighlighter; nothing to send.
+            // Mirror the click so the marker can draw the half-made range (start + box).
+            net.minecraftforge.fml.DistExecutor.unsafeRunWhenOn(
+                    net.minecraftforge.api.distmarker.Dist.CLIENT,
+                    () -> () -> com.astranautics.client.ClientGlueSelection.note(
+                            WORLD, context.getClickedPos()));
             return InteractionResult.SUCCESS;
         }
         if (!(context.getLevel() instanceof ServerLevel level)) {
@@ -78,22 +110,11 @@ public class GlueItem extends Item {
         if (!ShipAssembler.isAssemblable(level, pos)) {
             return InteractionResult.PASS;
         }
-        Direction face = context.getClickedFace() == null ? Direction.UP : context.getClickedFace();
-        Set<BlockPos> cells = GlueBrush.patch(pos, face, GlueBrush.RADIUS, GlueBrush.MAX_CELLS,
-                at -> ShipAssembler.isAssemblable(level, at));
-
-        GlueStore store = GlueStore.get(level);
-        return brush(level, player, context.getItemInHand(), cells, store::all,
-                () -> GlueSync.sendToHolders(level), pos,
-                cell -> particles(level, cell), store);
+        return click(level, player, context.getItemInHand(), WORLD, pos,
+                GlueStore.get(level), null, null);
     }
 
-    /**
-     * Right-click with glue on a hull that is already physical.
-     *
-     * @param hit  the cell under the crosshair, or {@code null} when the ray missed the hull
-     * @param face the hull cell's face the player is looking at
-     */
+    /** Right-click with glue on a hull that is already physical. */
     public static InteractionResult handle(PhysicsShip ship, Player player, BlockPos hit,
                                            Direction face, ItemStack stack) {
         if (!(player.level() instanceof ServerLevel level)) {
@@ -107,100 +128,112 @@ public class GlueItem extends Item {
         if (ship.getStructure() == null || !ship.getStructure().voxels().containsKey(hit)) {
             return InteractionResult.PASS;
         }
-        Set<BlockPos> cells = GlueBrush.patch(hit.immutable(), face, GlueBrush.RADIUS,
-                GlueBrush.MAX_CELLS, ship::hasCell);
-        return brush(level, player, stack, cells, ship::getGlue, ship::markGlueDirty,
-                BlockPos.containing(ship.getX(), ship.getY(), ship.getZ()),
-                cell -> ship.structureParticles(cell, 6), null);
+        BlockPos cell = hit.immutable();
+        return click(level, player, stack, ship.getId(), cell, null,
+                ship::getGlue, ship::markGlueDirty);
     }
 
     /**
-     * One click, shared by both targets.
+     * One click of the two-click range, shared by the world and hull paths.
      *
-     * @param cells   the area the brush covers, already limited to real blocks
-     * @param store   the world store when the click is on blocks, or {@code null} for a hull
-     * @param changed called after a hull's glue changed, so it is synced to clients
+     * @param store       the level's store when the click is on ordinary blocks, else {@code null}
+     * @param hullGlue    the set to grow when the click is on a hull, else {@code null}
+     * @param hullChanged what to tell the hull after its glue changed
      */
-    private static InteractionResult brush(ServerLevel level, Player player, ItemStack stack,
-                                           Set<BlockPos> cells, Supplier<Set<BlockPos>> glued,
-                                           Runnable changed, BlockPos soundAt,
-                                           Consumer<BlockPos> particles, GlueStore store) {
-        if (cells.isEmpty()) {
-            return InteractionResult.PASS;
-        }
-        Set<BlockPos> current = glued.get();
+    private static InteractionResult click(ServerLevel level, Player player, ItemStack stack,
+                                           int owner, BlockPos pos, GlueStore store,
+                                           Set<BlockPos> hullGlue, Runnable hullChanged) {
+        long now = level.getGameTime();
+        Selection selection = SELECTIONS.get(player.getUUID());
+        boolean sameOwner = selection != null && selection.owner() == owner
+                && now - selection.tick() <= SELECTION_TICKS;
 
-        // Sneak + click takes the glue off again, over the same area, so a wrong patch is not
-        // permanent and does not have to be peeled off block by block.
-        if (player.isShiftKeyDown()) {
-            Set<BlockPos> erased = new LinkedHashSet<>();
-            for (BlockPos cell : cells) {
-                if (current.contains(cell)) {
-                    erased.add(cell);
-                }
-            }
-            if (erased.isEmpty()) {
-                player.displayClientMessage(Component.translatable("message.astranautics.glue.none")
-                        .withStyle(ChatFormatting.GRAY), true);
-                return InteractionResult.CONSUME;
-            }
-            if (store != null) {
-                store.removeAll(erased);
-            } else {
-                current.removeAll(erased);
-                changed.run();
-            }
-            if (store != null) {
-                GlueSync.sendToHolders(level);
-            }
-            level.playSound(null, soundAt.getX(), soundAt.getY(), soundAt.getZ(),
-                    SoundEvents.SLIME_BLOCK_BREAK, SoundSource.PLAYERS, 0.6F, 1.3F);
-            player.displayClientMessage(Component.translatable("message.astranautics.glue.erased",
-                            erased.size())
-                    .withStyle(ChatFormatting.YELLOW), true);
-            return InteractionResult.CONSUME;
-        }
-
-        Set<BlockPos> painted = new LinkedHashSet<>();
-        for (BlockPos cell : cells) {
-            if (!current.contains(cell)) {
-                painted.add(cell);
-            }
-        }
-        if (painted.isEmpty()) {
-            player.displayClientMessage(Component.translatable("message.astranautics.glue.already")
+        if (!sameOwner) {
+            SELECTIONS.put(player.getUUID(), new Selection(owner, pos, now));
+            level.playSound(null, pos.getX() + 0.5D, pos.getY() + 0.5D, pos.getZ() + 0.5D,
+                    SoundEvents.SLIME_BLOCK_PLACE, SoundSource.PLAYERS, 0.4F, 1.6F);
+            player.displayClientMessage(Component.translatable("message.astranautics.glue.start",
+                            pos.getX(), pos.getY(), pos.getZ())
                     .withStyle(ChatFormatting.GRAY), true);
             return InteractionResult.CONSUME;
         }
 
+        // Second click: this pair of blocks is the range.
+        SELECTIONS.remove(player.getUUID());
+        BlockPos first = selection.first();
+        long volume = (long) (Math.abs(first.getX() - pos.getX()) + 1)
+                * (Math.abs(first.getY() - pos.getY()) + 1)
+                * (Math.abs(first.getZ() - pos.getZ()) + 1);
+        if (volume > GlueRange.MAX_VOLUME) {
+            player.displayClientMessage(Component.translatable("message.astranautics.glue.too_big",
+                            GlueRange.MAX_VOLUME)
+                    .withStyle(ChatFormatting.RED), true);
+            return InteractionResult.CONSUME;
+        }
+
+        Set<BlockPos> cells = resolve(level, owner, first, pos, hullGlue);
+        if (cells.isEmpty()) {
+            player.displayClientMessage(Component.translatable("message.astranautics.glue.none")
+                    .withStyle(ChatFormatting.GRAY), true);
+            return InteractionResult.CONSUME;
+        }
+
+        int fresh;
         if (store != null) {
-            store.addAll(painted);
+            fresh = store.addRange(new GlueRange(first, pos, cells));
             GlueSync.sendToHolders(level);
+        } else if (hullGlue != null) {
+            int before = hullGlue.size();
+            hullGlue.addAll(cells);
+            fresh = hullGlue.size() - before;
+            if (hullChanged != null) {
+                hullChanged.run();
+            }
         } else {
-            current.addAll(painted);
-            changed.run();
+            return InteractionResult.PASS;
         }
 
         if (!player.getAbilities().instabuild) {
             stack.hurtAndBreak(1, player,
                     broken -> broken.broadcastBreakEvent(player.getUsedItemHand()));
         }
-        level.playSound(null, soundAt.getX(), soundAt.getY(), soundAt.getZ(),
+        level.playSound(null, pos.getX() + 0.5D, pos.getY() + 0.5D, pos.getZ() + 0.5D,
                 SoundEvents.SLIME_BLOCK_PLACE, SoundSource.PLAYERS, 0.8F, 0.9F);
-        for (BlockPos cell : painted) {
-            particles.accept(cell);
-        }
-        player.displayClientMessage(Component.translatable("message.astranautics.glue.painted",
-                        painted.size())
+        player.displayClientMessage(Component.translatable("message.astranautics.glue.glued",
+                        fresh, cells.size())
                 .withStyle(ChatFormatting.AQUA), true);
         return InteractionResult.CONSUME;
     }
 
-    /** A few pale yellow specks where the glue landed, so the brush reads as painting. */
-    private static void particles(ServerLevel level, BlockPos cell) {
-        level.sendParticles(new net.minecraft.core.particles.DustParticleOptions(
-                        new org.joml.Vector3f(1.0F, 0.97F, 0.55F), 1.0F),
-                cell.getX() + 0.5D, cell.getY() + 0.5D, cell.getZ() + 0.5D, 4,
-                0.2D, 0.2D, 0.2D, 0.01D);
+    /** The blocks a range glues: the world's blocks, or the hull's own cells when it is a hull. */
+    private static Set<BlockPos> resolve(ServerLevel level, int owner, BlockPos first,
+                                         BlockPos second, Set<BlockPos> hullGlue) {
+        if (hullGlue != null) {
+            return GlueRange.resolve(first, second, hullGlue::contains, GlueRange.MAX_VOLUME);
+        }
+        return GlueRange.resolve(first, second,
+                at -> ShipAssembler.isAssemblable(level, at), GlueRange.MAX_VOLUME);
+    }
+
+    /**
+     * Left-click with glue on a glued block: takes that range off.
+     *
+     * @return how many cells stopped being glued
+     */
+    public static int scrape(ServerLevel level, Player player, BlockPos pos) {
+        GlueStore store = GlueStore.get(level);
+        int removed = store.removeContaining(pos);
+        if (removed > 0) {
+            GlueSync.sendToHolders(level);
+            level.playSound(null, pos.getX() + 0.5D, pos.getY() + 0.5D, pos.getZ() + 0.5D,
+                    SoundEvents.SLIME_BLOCK_BREAK, SoundSource.PLAYERS, 0.6F, 1.3F);
+            player.displayClientMessage(Component.translatable("message.astranautics.glue.erased",
+                            removed)
+                    .withStyle(ChatFormatting.YELLOW), true);
+        } else {
+            player.displayClientMessage(Component.translatable("message.astranautics.glue.none")
+                    .withStyle(ChatFormatting.GRAY), true);
+        }
+        return removed;
     }
 }
