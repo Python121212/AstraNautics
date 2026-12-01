@@ -17,8 +17,8 @@ import java.util.function.Supplier;
 /**
  * Server -&gt; client: the glue that is on ordinary blocks near the player.
  *
- * <p>The pale yellow marker draws the bonds of the hulls from the hulls' own synced data, but
- * glue applied before assembly is on blocks, not on an entity, so the client cannot see it
+ * <p>The pale yellow marker draws the glue of the hulls from the hulls' own synced data, but
+ * <p>Glue applied before assembly is on blocks, not on an entity, so the client cannot see it
  * otherwise. The payload is the same {@link GlueCodec} string used for hulls - one short line of
  * text - and it is only sent while the player is holding glue.</p>
  */
@@ -49,7 +49,7 @@ public record GlueSync(String payload) {
         boolean holding = player.getMainHandItem().is(ModItems.GLUE.get())
                 || player.getOffhandItem().is(ModItems.GLUE.get());
         String payload = holding
-                ? GlueCodec.encode(GlueStore.get(level).near(player.blockPosition(), RANGE))
+                ? GlueCodec.encodeCells(GlueStore.get(level).near(player.blockPosition(), RANGE))
                 : "";
         PhysicsNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new GlueSync(payload));
     }

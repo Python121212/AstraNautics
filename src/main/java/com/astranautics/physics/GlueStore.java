@@ -12,26 +12,27 @@ import java.util.Set;
 /**
  * The glue that is on the world, not on a hull.
  *
- * <p>Create: Aeronautics glues a build <b>before</b> it becomes physical: you select the blocks
- * with Super Glue (or Honey Glue) while they are still ordinary blocks, then pull the lever on a
- * Physics Assembler. This class is that storage. The bonds live per dimension in the level's
- * saved data, survive a server restart, and are read by {@code ShipAssembler} when it decides
- * which blocks belong to one contraption.</p>
+ * <p>Super Glue is used on the build <b>before</b> it becomes physical: paint the blocks with the
+ * brush, then pull the lever on the Physics Assembler. This class is that paint - a set of cells
+ * per dimension, kept in the level's saved data so it survives a restart.</p>
  *
- * <p>Applying glue after assembly still works - that is what the hull's own glue set is for, and
- * it is how the original's Honey Glue behaves - but the pre-assembly path is the main one, and
- * the only one that can hold a hull together across a gap in the source blocks.</p>
+ * <p>What the glue is for, exactly:</p>
+ * <ul>
+ *   <li><b>what gets assembled</b> - the assembler takes the block behind its lever plus the glued
+ *       cells chained to it. No glue means one block;</li>
+ *   <li><b>what stays in one piece</b> - once physical, glued cells stick to each other
+ *       (see {@link HullGraph#components(Set, Set)}).</li>
+ * </ul>
  *
- * <p>Bonds are left in place when a build is assembled: the blocks are gone from the world while
- * they are physical, and they come back to the same cells when the hull is dissolved, so the glue
- * is still on them afterwards, exactly like the original leaves the glue on the blocks.</p>
+ * <p>Glue painted inside a hull moves to the hull at assembly and comes back to the level when the
+ * hull is dissolved, so the paint follows the blocks.</p>
  */
 public final class GlueStore extends SavedData {
     /** Saved-data file name; the level appends {@code .dat}. */
     private static final String FILE = "astranautics_glue";
-    private static final String KEY = "bonds";
+    private static final String KEY = "cells";
 
-    private final Set<HullGraph.Bond> bonds = new LinkedHashSet<>();
+    private final Set<BlockPos> cells = new LinkedHashSet<>();
 
     public GlueStore() {
     }
@@ -43,51 +44,65 @@ public final class GlueStore extends SavedData {
 
     static GlueStore load(CompoundTag tag) {
         GlueStore store = new GlueStore();
-        store.bonds.addAll(GlueCodec.decode(tag.getString(KEY)));
+        store.cells.addAll(GlueCodec.decodeCells(tag.getString(KEY)));
         return store;
     }
 
     @Override
     public CompoundTag save(CompoundTag tag) {
-        tag.putString(KEY, GlueCodec.encode(this.bonds));
+        tag.putString(KEY, GlueCodec.encodeCells(this.cells));
         return tag;
     }
 
-    /** Every bond in this dimension. Read-only copy: mutate through {@link #add}/{@link #remove}. */
-    public Set<HullGraph.Bond> all() {
-        return Set.copyOf(this.bonds);
+    /** Every glued cell in this dimension. Read-only copy: mutate through the add/remove calls. */
+    public Set<BlockPos> all() {
+        return Set.copyOf(this.cells);
     }
 
     public int size() {
-        return this.bonds.size();
+        return this.cells.size();
     }
 
-    public boolean contains(HullGraph.Bond bond) {
-        return this.bonds.contains(bond);
+    public boolean contains(BlockPos cell) {
+        return this.cells.contains(cell);
     }
 
-    /** @return false when the pair was already glued */
-    public boolean add(HullGraph.Bond bond) {
-        if (!this.bonds.add(bond)) {
+    /** Paints one cell. @return false when it was already glued */
+    public boolean add(BlockPos cell) {
+        if (!this.cells.add(cell.immutable())) {
             return false;
         }
         this.setDirty();
         return true;
     }
 
-    public boolean remove(HullGraph.Bond bond) {
-        if (!this.bonds.remove(bond)) {
+    /** Paints a brush stroke (already expanded to cells). @return how many cells were new */
+    public int addAll(Collection<BlockPos> painted) {
+        int added = 0;
+        for (BlockPos cell : painted) {
+            if (this.cells.add(cell.immutable())) {
+                added++;
+            }
+        }
+        if (added > 0) {
+            this.setDirty();
+        }
+        return added;
+    }
+
+    public boolean remove(BlockPos cell) {
+        if (!this.cells.remove(cell)) {
             return false;
         }
         this.setDirty();
         return true;
     }
 
-    /** Removes every bond with one end on {@code cell}; returns how many went. */
-    public int removeTouching(BlockPos cell) {
+    /** Removes a brush stroke. @return how many cells went */
+    public int removeAll(Collection<BlockPos> painted) {
         int removed = 0;
-        for (HullGraph.Bond bond : new LinkedHashSet<>(this.bonds)) {
-            if (bond.touches(cell) && this.bonds.remove(bond)) {
+        for (BlockPos cell : painted) {
+            if (this.cells.remove(cell)) {
                 removed++;
             }
         }
@@ -97,30 +112,13 @@ public final class GlueStore extends SavedData {
         return removed;
     }
 
-    /** Bonds with both ends in this cell set, i.e. the glue that belongs to one piece. */
-    public Set<HullGraph.Bond> within(Collection<BlockPos> cells) {
-        return HullGraph.retain(this.bonds, Set.copyOf(cells));
-    }
-
-    /** Cells bonded to {@code cell}, either end. Used to let glue bridge a gap during assembly. */
-    public Set<BlockPos> partnersOf(BlockPos cell) {
-        Set<BlockPos> partners = new LinkedHashSet<>();
-        for (HullGraph.Bond bond : this.bonds) {
-            BlockPos other = bond.other(cell);
-            if (other != null) {
-                partners.add(other);
-            }
-        }
-        return partners;
-    }
-
-    /** Bonds with at least one end within {@code radius} of {@code center}, for the client marker. */
-    public Set<HullGraph.Bond> near(BlockPos center, double radius) {
+    /** Every glued cell within {@code radius} of {@code center}, for the client marker. */
+    public Set<BlockPos> near(BlockPos center, double radius) {
         double radiusSq = radius * radius;
-        Set<HullGraph.Bond> found = new LinkedHashSet<>();
-        for (HullGraph.Bond bond : this.bonds) {
-            if (bond.a().distSqr(center) <= radiusSq || bond.b().distSqr(center) <= radiusSq) {
-                found.add(bond);
+        Set<BlockPos> found = new LinkedHashSet<>();
+        for (BlockPos cell : this.cells) {
+            if (cell.distSqr(center) <= radiusSq) {
+                found.add(cell);
             }
         }
         return found;

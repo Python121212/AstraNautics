@@ -14,6 +14,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Which cells hold a hull together, after Create: Aeronautics: a contraption that breaks into
  * disconnected pieces becomes several contraptions, and glue is what keeps a hull in one piece
  * across a gap.
+ *
+ * <p>Glue is a <b>set of painted cells</b>, not a list of pairs: any two painted cells within
+ * {@link HullGraph#GLUE_REACH} stick together, and so do the blocks they are painted on when they
+ * share a face.</p>
  */
 class HullGraphTest {
     private static BlockPos p(int x, int z) {
@@ -43,44 +47,33 @@ class HullGraphTest {
         assertEquals(2, pieces.get(1).size());
     }
 
-    /** A glue bond across the gap keeps ■■_■■ as one hull. */
+    /** Glue painted on both sides of a hole keeps ■■_■■ as one hull. */
     @Test
     void glueHoldsTheHalvesTogetherAcrossAGap() {
         Set<BlockPos> broken = Set.of(p(0, 0), p(1, 0), p(3, 0), p(4, 0));
-        Set<HullGraph.Bond> bond = Set.of(HullGraph.Bond.of(p(1, 0), p(3, 0)));
-        assertEquals(1, HullGraph.components(broken, bond).size(), "glued across the gap");
-        assertTrue(HullGraph.connected(broken, bond));
+        Set<BlockPos> glued = Set.of(p(1, 0), p(3, 0));
+        assertEquals(1, HullGraph.components(broken, glued).size(), "glued across the gap");
+        assertTrue(HullGraph.connected(broken, glued));
     }
 
+    /** Paint that is further apart than the reach is not a bridge. */
     @Test
-    void aBondAcrossAGapOfFourHoldsButDanglingBondsAreDropped() {
-        Set<BlockPos> cells = Set.of(p(0, 0), p(4, 0));
-        // The middle cell this was glued to is gone, and the ends are 4 apart: still glued,
-        // because 4 is the reach of the glue.
-        Set<HullGraph.Bond> far = Set.of(HullGraph.Bond.of(p(0, 0), p(4, 0)));
-        assertEquals(1, HullGraph.components(cells, far).size());
-
-        // A bond with one end missing must be ignored, not crash the split.
-        Set<HullGraph.Bond> dangling = Set.of(HullGraph.Bond.of(p(0, 0), p(9, 9)));
-        assertEquals(2, HullGraph.components(cells, dangling).size());
-        assertEquals(0, HullGraph.retain(dangling, cells).size());
+    void paintOutOfReachDoesNotHold() {
+        Set<BlockPos> cells = Set.of(p(0, 0), new BlockPos(9, 0, 0));
+        Set<BlockPos> glued = Set.of(p(0, 0), new BlockPos(9, 0, 0));
+        assertEquals(2, HullGraph.components(cells, glued).size());
+        assertTrue(HullGraph.withinReach(p(0, 0), new BlockPos(4, 4, 4)));
+        assertFalse(HullGraph.withinReach(p(0, 0), new BlockPos(5, 0, 0)));
     }
 
+    /** Only the paint inside a piece goes with it when the hull breaks. */
     @Test
-    void bondsAreCanonicalSoEitherOrderIsOneBond() {
-        HullGraph.Bond forward = HullGraph.Bond.of(p(1, 0), p(3, 0));
-        HullGraph.Bond backward = HullGraph.Bond.of(p(3, 0), p(1, 0));
-        assertEquals(forward, backward);
-        assertEquals(p(3, 0), forward.other(p(1, 0)));
-        assertEquals(p(1, 0), forward.other(p(3, 0)));
-        assertEquals(2.0D, forward.distance(), 1.0E-9D);
+    void aPieceKeepsOnlyItsOwnPaint() {
+        Set<BlockPos> piece = Set.of(p(0, 0), p(1, 0));
+        Set<BlockPos> painted = Set.of(p(0, 0), p(5, 5));
+        assertEquals(Set.of(p(0, 0)), HullGraph.retainGlue(painted, piece));
     }
 
-    /**
-     * v3.28.0: only a shared face holds a hull together. Two parts with <b>no block between
-     * them</b> - touching corner to corner - are two pieces with their own physics, which is what
-     * the player sees.
-     */
     @Test
     void onlyFacesConnect() {
         assertTrue(HullGraph.touches(p(0, 0), p(1, 0)), "face");
@@ -96,8 +89,7 @@ class HullGraphTest {
     @Test
     void aDiagonalGapIsClosedByGlue() {
         Set<BlockPos> diagonal = Set.of(p(0, 0), p(1, 1));
-        Set<HullGraph.Bond> bond = Set.of(HullGraph.Bond.of(p(0, 0), p(1, 1)));
-        assertEquals(1, HullGraph.components(diagonal, bond).size());
+        assertEquals(1, HullGraph.components(diagonal, Set.of(p(0, 0), p(1, 1))).size());
     }
 
     @Test
@@ -111,12 +103,58 @@ class HullGraphTest {
         assertEquals(1, HullGraph.components(ring, Set.of()).size());
     }
 
+    // --- what the assembler takes -------------------------------------------------------------
+
+    /** No glue: the lever makes exactly one block physical. */
+    @Test
+    void theClusterWithoutGlueIsTheSeedAlone() {
+        BlockPos seed = new BlockPos(0, 0, 0);
+        Set<BlockPos> cluster = HullGraph.gluedCluster(seed, Set.of(), pos -> true, 64);
+        assertEquals(Set.of(seed), cluster);
+    }
+
+    /** Paint next to the seed comes in, and the rest of the stroke with it. */
+    @Test
+    void theClusterIsThePaintedChainFromTheSeed() {
+        BlockPos seed = new BlockPos(0, 0, 0);
+        Set<BlockPos> painted = Set.of(new BlockPos(0, 0, 1), new BlockPos(0, 0, 2),
+                new BlockPos(1, 0, 2));
+        Set<BlockPos> cluster = HullGraph.gluedCluster(seed, painted, pos -> true, 64);
+        assertEquals(4, cluster.size(), "seed plus the painted chain: " + cluster);
+    }
+
+    /** A second, unpainted build is never pulled in. */
+    @Test
+    void theClusterStopsAtThePaint() {
+        BlockPos seed = new BlockPos(0, 0, 0);
+        Set<BlockPos> painted = Set.of(new BlockPos(0, 0, 1));
+        Set<BlockPos> cluster = HullGraph.gluedCluster(seed, painted, pos -> true, 64);
+        assertTrue(cluster.contains(new BlockPos(0, 0, 1)));
+        assertFalse(cluster.contains(new BlockPos(0, 0, 2)), "a block two away was never painted");
+    }
+
+    /** Paint outside what the hull may contain (in front of the lever, outside the radius) is skipped. */
+    @Test
+    void theClusterRespectsTheAllowedSet() {
+        BlockPos seed = new BlockPos(0, 0, 0);
+        Set<BlockPos> painted = Set.of(new BlockPos(0, 0, 1), new BlockPos(0, 0, 2));
+        Set<BlockPos> cluster = HullGraph.gluedCluster(seed, painted,
+                pos -> !pos.equals(new BlockPos(0, 0, 2)), 64);
+        assertEquals(Set.of(seed, new BlockPos(0, 0, 1)), cluster);
+    }
+
+    @Test
+    void theClusterRespectsTheBudget() {
+        BlockPos seed = new BlockPos(0, 0, 0);
+        Set<BlockPos> painted = Set.of(new BlockPos(0, 0, 1), new BlockPos(0, 0, 2),
+                new BlockPos(0, 0, 3));
+        assertEquals(2, HullGraph.gluedCluster(seed, painted, pos -> true, 2).size());
+    }
+
     @Test
     void reachIsBounded() {
-        HullGraph.Bond near = HullGraph.Bond.of(p(0, 0), new BlockPos(2, 2, 2));
         assertEquals(HullGraph.GLUE_REACH, 4);
-        assertTrue(near.distance() <= HullGraph.GLUE_REACH);
-        HullGraph.Bond far = HullGraph.Bond.of(p(0, 0), new BlockPos(4, 4, 4));
-        assertTrue(far.distance() > HullGraph.GLUE_REACH);
+        assertTrue(HullGraph.withinReach(p(0, 0), new BlockPos(2, 2, 2)));
+        assertFalse(HullGraph.withinReach(p(0, 0), new BlockPos(4, 4, 4)));
     }
 }

@@ -7,113 +7,63 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.Deque;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 /**
- * Which hull cells still hold together.
+ * Which hull cells still hold together, and which glued cells belong to one contraption.
  *
- * <p>A hull is only one body while it is one piece. Nothing in the solver knows that, so
- * before this class the middle of a bridge could be blown out and the two halves would keep
- * flying in formation. Create: Aeronautics splits a contraption into one contraption per
- * disconnected piece, and this is the equivalent: two cells belong to the same piece when they
- * touch - face, edge or corner - or when the player has glued them together with {@link Bond}s
- * (which is what lets a hull survive losing the blocks between two parts).</p>
+ * <p>Create: Aeronautics glues a build with an area brush (Super Glue / Honey Glue). Glue is a
+ * <b>set of cells</b>, not a list of pairs: every cell that was painted sticks to every other
+ * painted cell within {@link #GLUE_REACH}. That gives two things this mod needs:</p>
+ * <ul>
+ *   <li><b>what gets assembled</b>: the assembler takes the block behind the lever and everything
+ *       glued to it (a chain of glue cells). With no glue at all, that is one block;</li>
+ *   <li><b>what stays one body</b>: once a hull is physical, glued cells still hold together when
+ *       the blocks around them are knocked out.</li>
+ * </ul>
  *
- * <p><b>Only face contact counts, plus glue.</b> Two parts with no block between them are two
- * pieces, whatever their corners do: a build standing shoulder to shoulder with a gap comes apart
- * the moment the lever is pulled, and each piece gets its own physics. Glue is the way to hold a
- * gap together, and it is applied before the build is physical.</p>
+ * <p>Blocks that merely stand next to the build are not part of it, and touching corner to corner
+ * is not a connection: two parts with no block between them are two bodies with their own
+ * physics.</p>
  *
- * <p>Everything here is pure: no world, no entity, so it can be unit tested without a
- * Minecraft bootstrap.</p>
+ * <p>Everything here is pure: no world, no entity, so it can be unit tested without a Minecraft
+ * bootstrap.</p>
  */
 public final class HullGraph {
-    /**
-     * The six face neighbours: only blocks that share a face hold a hull together.
-     *
-     * <p>v3.27.0 briefly used the 26 neighbourhood (the original's guide mentions blocks touching
-     * "along diagonal edges"), but a build with <b>no block between</b> two parts was then one
-     * body: two piles standing corner to corner never came apart. Face contact is the rule that
-     * matches what a player sees - if nothing is between them, they are two ships - so it is back,
-     * and glue is what bridges a gap.</p>
-     *
-     * <p>Public because the assembler's flood fill has to use exactly the same neighbourhood - if
-     * it did not, the lever would build one contraption and the physics would immediately cut it
-     * in two.</p>
-     */
+    /** Face neighbours only: nothing in between means nothing to hold on to. */
     public static final BlockPos[] FACES = {
             new BlockPos(1, 0, 0), new BlockPos(-1, 0, 0),
             new BlockPos(0, 1, 0), new BlockPos(0, -1, 0),
             new BlockPos(0, 0, 1), new BlockPos(0, 0, -1)
     };
 
-    /** How far apart two cells may be and still be glued (a small gap can be bridged). */
+    /** How far apart two glued cells may be and still stick together. */
     public static final int GLUE_REACH = 4;
+
+    /** Every offset within {@link #GLUE_REACH}, so a glue search is a plain neighbour scan. */
+    private static final BlockPos[] REACH_OFFSETS = buildReachOffsets();
 
     private HullGraph() {
     }
 
-
-    /**
-     * A glued pair of cells.
-     *
-     * <p>Stored with a canonical order so {@code Bond.of(a, b).equals(Bond.of(b, a))}, which
-     * keeps the saved set free of duplicates and makes a bond removable by either endpoint.</p>
-     */
-    public record Bond(BlockPos a, BlockPos b) implements Comparable<Bond> {
-        public Bond {
-            if (compare(a, b) > 0) {
-                BlockPos swap = a;
-                a = b;
-                b = swap;
+    private static BlockPos[] buildReachOffsets() {
+        List<BlockPos> offsets = new ArrayList<>();
+        for (int dx = -GLUE_REACH; dx <= GLUE_REACH; dx++) {
+            for (int dy = -GLUE_REACH; dy <= GLUE_REACH; dy++) {
+                for (int dz = -GLUE_REACH; dz <= GLUE_REACH; dz++) {
+                    if (dx != 0 || dy != 0 || dz != 0) {
+                        offsets.add(new BlockPos(dx, dy, dz));
+                    }
+                }
             }
         }
-
-        public static Bond of(BlockPos first, BlockPos second) {
-            return new Bond(first, second);
-        }
-
-        public boolean touches(BlockPos cell) {
-            return this.a.equals(cell) || this.b.equals(cell);
-        }
-
-        /** Other end of the bond, or {@code null} if this cell is not part of it. */
-        public BlockPos other(BlockPos cell) {
-            if (this.a.equals(cell)) {
-                return this.b;
-            }
-            return this.b.equals(cell) ? this.a : null;
-        }
-
-        public double distance() {
-            double dx = this.a.getX() - this.b.getX();
-            double dy = this.a.getY() - this.b.getY();
-            double dz = this.a.getZ() - this.b.getZ();
-            return Math.sqrt(dx * dx + dy * dy + dz * dz);
-        }
-
-        @Override
-        public int compareTo(Bond other) {
-            int first = compare(this.a, other.a);
-            return first != 0 ? first : compare(this.b, other.b);
-        }
-
-        private static int compare(BlockPos left, BlockPos right) {
-            int x = Integer.compare(left.getX(), right.getX());
-            if (x != 0) {
-                return x;
-            }
-            int y = Integer.compare(left.getY(), right.getY());
-            return y != 0 ? y : Integer.compare(left.getZ(), right.getZ());
-        }
+        return offsets.toArray(new BlockPos[0]);
     }
 
-    /** True when the two cells share a face. Nothing in between them is what holds a hull. */
+    /** True when the two cells share a face. */
     public static boolean touches(BlockPos a, BlockPos b) {
         int dx = Math.abs(a.getX() - b.getX());
         int dy = Math.abs(a.getY() - b.getY());
@@ -121,40 +71,25 @@ public final class HullGraph {
         return dx + dy + dz == 1;
     }
 
-    /** Drops bonds that are no longer usable: an end is gone, or the pair is too far apart. */
-    public static Set<Bond> retain(Collection<Bond> bonds, Set<BlockPos> cells) {
-        Set<Bond> kept = new LinkedHashSet<>();
-        for (Bond bond : bonds) {
-            if (usable(bond, cells)) {
-                kept.add(bond);
-            }
-        }
-        return kept;
-    }
-
-    /** True when the bond is usable: both ends exist, the ends differ and the gap is short. */
-    public static boolean usable(Bond bond, Set<BlockPos> cells) {
-        return !bond.a().equals(bond.b())
-                && cells.contains(bond.a())
-                && cells.contains(bond.b())
-                && bond.distance() <= GLUE_REACH;
+    /** True when two glued cells are close enough to stick to each other. */
+    public static boolean withinReach(BlockPos a, BlockPos b) {
+        int dx = Math.abs(a.getX() - b.getX());
+        int dy = Math.abs(a.getY() - b.getY());
+        int dz = Math.abs(a.getZ() - b.getZ());
+        return Math.max(dx, Math.max(dy, dz)) <= GLUE_REACH;
     }
 
     /**
      * Splits the cells into connected pieces, largest first.
      *
+     * <p>Two cells are connected when they share a face, or when both are glued and within
+     * {@link #GLUE_REACH} of each other. Glue is what holds a hull together across a hole.</p>
+     *
      * <p>The order matters to the caller: the biggest piece stays where it is and the smaller
      * ones break off as new bodies, so a hull that loses a corner keeps its entity id, its
      * passengers and its engine state.</p>
      */
-    public static List<Set<BlockPos>> components(Set<BlockPos> cells, Collection<Bond> bonds) {
-        // Cell -> cells it is glued to. Face neighbours are looked up on the fly.
-        Map<BlockPos, List<BlockPos>> glued = new HashMap<>();
-        for (Bond bond : retain(bonds, cells)) {
-            glued.computeIfAbsent(bond.a(), key -> new ArrayList<>()).add(bond.b());
-            glued.computeIfAbsent(bond.b(), key -> new ArrayList<>()).add(bond.a());
-        }
-
+    public static List<Set<BlockPos>> components(Set<BlockPos> cells, Set<BlockPos> glued) {
         Set<BlockPos> remaining = new LinkedHashSet<>(cells);
         List<Set<BlockPos>> pieces = new ArrayList<>();
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
@@ -178,9 +113,14 @@ public final class HullGraph {
                         queue.add(next);
                     }
                 }
-                for (BlockPos next : glued.getOrDefault(cell, List.of())) {
-                    if (remaining.remove(next)) {
-                        queue.add(next);
+                if (glued.contains(cell)) {
+                    for (BlockPos offset : REACH_OFFSETS) {
+                        cursor.set(cell.getX() + offset.getX(), cell.getY() + offset.getY(),
+                                cell.getZ() + offset.getZ());
+                        BlockPos next = cursor.immutable();
+                        if (glued.contains(next) && remaining.remove(next)) {
+                            queue.add(next);
+                        }
                     }
                 }
             }
@@ -191,8 +131,64 @@ public final class HullGraph {
         return pieces;
     }
 
+    /**
+     * The hull a glue brush stroke builds: the seed (the block behind the lever) plus every glued
+     * cell chained to it through other glued cells.
+     *
+     * <p>The seed counts as painted for the first step, so a build that was painted next to the
+     * lever still comes in - the player does not have to remember to paint the block the lever sits
+     * on. Nothing else is added: a build with no glue at all is exactly one block, which is the
+     * original workflow (switch one block into physics, then build on top of it).</p>
+     *
+     * @param glued   the cells that were painted
+     * @param allowed cells the hull may contain (behind the lever, a real block, in range)
+     * @param budget  the maximum number of cells
+     */
+    public static Set<BlockPos> gluedCluster(BlockPos seed, Set<BlockPos> glued,
+                                             java.util.function.Predicate<BlockPos> allowed,
+                                             int budget) {
+        Set<BlockPos> painted = new LinkedHashSet<>(glued);
+        painted.add(seed);
+
+        Set<BlockPos> found = new LinkedHashSet<>();
+        Deque<BlockPos> queue = new ArrayDeque<>();
+        queue.add(seed);
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+
+        while (!queue.isEmpty() && found.size() < budget) {
+            BlockPos cell = queue.poll();
+            if (!found.add(cell)) {
+                continue;
+            }
+            for (BlockPos offset : REACH_OFFSETS) {
+                if (found.size() >= budget) {
+                    break;
+                }
+                cursor.set(cell.getX() + offset.getX(), cell.getY() + offset.getY(),
+                        cell.getZ() + offset.getZ());
+                BlockPos next = cursor.immutable();
+                if (found.contains(next) || !painted.contains(next) || !allowed.test(next)) {
+                    continue;
+                }
+                queue.add(next);
+            }
+        }
+        return found;
+    }
+
     /** True when the cells are all one piece (or there is nothing to break apart). */
-    public static boolean connected(Set<BlockPos> cells, Collection<Bond> bonds) {
-        return components(cells, bonds).size() <= 1;
+    public static boolean connected(Set<BlockPos> cells, Set<BlockPos> glued) {
+        return components(cells, glued).size() <= 1;
+    }
+
+    /** Cells of {@code cells} that are also glued - what a piece keeps when it breaks off. */
+    public static Set<BlockPos> retainGlue(Collection<BlockPos> glued, Set<BlockPos> cells) {
+        Set<BlockPos> kept = new LinkedHashSet<>();
+        for (BlockPos cell : glued) {
+            if (cells.contains(cell)) {
+                kept.add(cell);
+            }
+        }
+        return kept;
     }
 }

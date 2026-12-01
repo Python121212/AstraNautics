@@ -590,3 +590,44 @@ F    = q·liftGain·2s√(1−s²)·n_perp − q·dragGain·(0.08+s²)·v̂
 
 * `ShipAssemblerTest.glueDoesNotWeldTwoPilesIntoOneShip`（グルーがあっても 2 体）
 * `/astranautics pieces` の `faces=2`、`/astranautics resplit` の分割数
+
+---
+
+## 15. v3.30.0 で作り直したこと（接着剤＝グルーのセル集合ブラシ）
+
+### 15.1 何が違っていたか
+
+* v3.29.0 は「組み立ては面だけ・グルーは溶接しない」に振り切りましたが、本家の手順は
+  **先にグルーで固める → レバーを引く**。つまり**グルーは組み立てに効く**のが正しく、
+  「塗れば複数ブロックが 1 体／塗らなければレバー裏の 1 ブロック」が本来の挙動です。
+* 操作も本家と違いました。本家 Create の Super Glue は**エリア塗り**（1 回のクリックで面方向の
+  ブロック群を塗る）なのに、こちらは「1 点目 → 2 点目」のペア指定で、**見にくく操作感も違う**
+  という指摘のとおりでした。
+
+### 15.2 変更（`HullGraph.Bond` の廃止）
+
+* `HullGraph`: **pair（`Bond`）を削除**し、**セル集合**に統一。
+  `GLUE_REACH = 4`、`touches`、`withinReach`、`components(cells, glued)`（面 or 塗り距離で連結）、
+  `gluedCluster(seed, glued, allowed, budget)`（種＋塗りの連鎖）、`retainGlue`。
+* `GlueCodec`: `encodeCells` / `decodeCells`（`x,y,z;...`、旧 `x,y,z:x,y,z` も両端セルとして読む）。
+* `GlueStore`: `SavedData`（`cells`）に `add/addAll/remove/removeAll/all/near`。
+  `removeTouching` / `partnersOf` は廃止（セル 1 つ＝糊 1 つ）。
+* `GlueBrush`（新規）: 1 クリックの範囲。クリックから**面で繋がる**ブロックを、**半径 3**・
+  **最大 96 セル**まで。クライアントのプレビューも**同じ関数**を呼ぶので、見たままが塗られます。
+* `ShipAssembler`: 種＝**レバーの裏の 1 ブロック**。`gluedCluster` で塗りの連鎖を集め、
+  種は「塗ってある」扱い。集めたセルだけが剛体になり、そのグルーは船へ移ります
+  （`adoptGlue`）。塗りが無ければ**1 ブロックだけ**。
+* `PhysicsShip`: グルーは `Set<BlockPos>`。NBT は `GlueCells`（文字列）＋ `Glue`（セル list、
+  旧 pair list も読める）。`glueBonds()` → `glueCells()`。
+* `GlueItem`: **ブラシ**。右クリックで範囲を塗る（1 ストローク＝耐久 1）、Shift＋右クリックで
+  同じ範囲を剥がす。物理化後の船体セルにも同じブラシで塗れます（Honey Glue 相当）。
+  `ClientGlueHook`（1 点目の控え）は**削除**。
+* `GlueHighlighter`: 塗ったセルを薄い黄色で、**これから塗る範囲**をうすい黄色で描きます。
+
+### 15.3 検証
+
+* `GlueBrushTest`（範囲が有界・形に沿う・体積を塗る・上限）
+* `HullGraphTest`（塗りで隙間が繋がる／届かない塗りは繋がらない／`gluedCluster` の種・allowed・budget）
+* `ShipAssemblerTest.noGlueTakesOnlyTheBlockBehindTheLever` / `glueBringsThePaintedBuild` /
+  `unpaintedNeighboursStayInTheWorld` / `paintNearTheLeverJoinsWithoutPaintingTheLeverBlock`
+* `GlueCodecTest`（セル形式の往復・旧 pair の読み替え・箱の上限）

@@ -151,7 +151,7 @@ public final class AstraCommands {
                     + " blocks=" + blocks
                     + " pieces=" + parts.size() + " [" + sizes + "]"
                     + " faces=" + faces.size()
-                    + " glue=" + ship.glueBonds().size()
+                    + " glue=" + ship.glueCells().size()
                     + " aligned=" + (ship.canRestoreToGrid() ? "yes" : "no")).withStyle(colour));
         }
 
@@ -225,7 +225,7 @@ public final class AstraCommands {
                 + " blocks=" + blocks
                 + " mass=" + String.format("%.1f", body.getMass())
                 + " pieces=" + ship.connectedPieces().size()
-                + " glue=" + ship.glueBonds().size()
+                + " glue=" + ship.glueCells().size()
                 + " sleeping=" + ship.isSleeping()
                 + " v=" + String.format("%.2f", body.linearVelocity.length());
     }
