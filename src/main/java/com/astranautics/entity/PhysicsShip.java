@@ -17,6 +17,7 @@ import com.astranautics.item.GlueItem;
 import com.astranautics.physics.GlueCodec;
 import com.astranautics.physics.HotAir;
 import com.astranautics.physics.GlueStore;
+import com.astranautics.physics.GridAlignment;
 import com.astranautics.physics.HullGraph;
 import com.astranautics.physics.Rotators;
 import com.astranautics.physics.RpmSource;
@@ -603,6 +604,75 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         }
     }
 
+    /**
+     * What happened when the blocks were asked to go back into the world.
+     *
+     * <p>{@link #MISALIGNED} is the original's "disassembly failed" case: Create: Aeronautics
+     * only turns a contraption back into blocks when it can line them up with the block grid,
+     * and leaves it physical otherwise.</p>
+     */
+    public enum Restore {
+        /** The blocks are back in the world and the entity is gone. */
+        RESTORED,
+        /** There was nothing to put back. */
+        NOTHING,
+        /** Not square to the grid: nothing was changed, the hull is still physical. */
+        MISALIGNED
+    }
+
+
+    /**
+     * True when this hull can be lined up with the block grid again.
+     *
+     * <p>The original tries to align a contraption on disassembly and <b>fails, leaving it
+     * physical</b>, when it cannot. The two questions are in {@link GridAlignment}: is the
+     * orientation a quarter turn, and does every block centre land on a grid cell centre.</p>
+     */
+    public boolean canRestoreToGrid() {
+        ShipStructure current = this.structure;
+        if (current == null) {
+            return true;
+        }
+        Matrix3d rotation = new Matrix3d(this.body.getRotationMatrix());
+        if (!GridAlignment.rotationIsSquare(rotation)) {
+            return false;
+        }
+
+        Vector3d local = new Vector3d();
+        Vector3d world = new Vector3d();
+        for (BlockPos cell : current.voxels().keySet()) {
+            current.localCenterRelativeToCom(cell, local);
+            rotation.transform(local, world);
+            world.add(this.body.position);
+            if (!GridAlignment.onGridCentre(world.x)
+                    || !GridAlignment.onGridCentre(world.y)
+                    || !GridAlignment.onGridCentre(world.z)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Disassembly: put the blocks back, or refuse and stay physical when the hull is not square
+     * to the grid (the original's behaviour).
+     *
+     * @param requireAlignment true for a player-initiated disassembly; false for the paths that
+     *                         must never lose blocks (switch broken, chunk cleanup, a physics
+     *                         error parking the ship)
+     */
+    public Restore restore(ServerLevel level, boolean requireAlignment) {
+        if (this.structure == null) {
+            this.discard();
+            return Restore.NOTHING;
+        }
+        if (requireAlignment && !this.canRestoreToGrid()) {
+            return Restore.MISALIGNED;
+        }
+        this.dissolve(level);
+        return Restore.RESTORED;
+    }
+
     /** Puts every block back into the world and removes the entity. */
     public void dissolve(ServerLevel level) {
         this.flushEngines();
@@ -842,7 +912,15 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             int blocks = this.structure == null ? 0 : this.structure.voxels().size();
             level.playSound(null, this.getX(), this.getY(), this.getZ(),
                     SoundEvents.LEVER_CLICK, SoundSource.BLOCKS, 0.6F, 0.6F);
-            this.dissolve(level);
+            // Same rule as a switch in the world: the blocks only go back when they can be
+            // lined up with the grid, otherwise the hull stays physical.
+            if (this.restore(level, true) == Restore.MISALIGNED) {
+                level.playSound(null, this.getX(), this.getY(), this.getZ(),
+                        SoundEvents.LEVER_CLICK, SoundSource.BLOCKS, 0.3F, 0.5F);
+                player.displayClientMessage(Component.translatable(
+                        "message.astranautics.ship.misaligned").withStyle(ChatFormatting.YELLOW), false);
+                return InteractionResult.CONSUME;
+            }
             level.playSound(null, this.getX(), this.getY(), this.getZ(),
                     SoundEvents.BEACON_DEACTIVATE, SoundSource.BLOCKS, 0.5F, 0.7F);
             player.displayClientMessage(Component.translatable(

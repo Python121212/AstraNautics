@@ -148,15 +148,18 @@ public final class AstraCommands {
             lines.add(Component.literal("  #" + ship.getId() + " " + ship.blockPosition().toShortString()
                     + " blocks=" + blocks
                     + " pieces=" + parts.size() + " [" + sizes + "]"
-                    + " glue=" + ship.glueBonds().size()).withStyle(colour));
+                    + " glue=" + ship.glueBonds().size()
+                    + " aligned=" + (ship.canRestoreToGrid() ? "yes" : "no")).withStyle(colour));
         }
 
         if (nearby == 0) {
             lines.add(Component.literal("  64 ブロック以内に剛体がありません").withStyle(ChatFormatting.RED));
         }
-        lines.add(Component.literal("pieces=1 ならブロックは面でつながったまま、"
-                + "2 以上なら次の tick で分割されます（接着ボンドも接続として数えます）")
+        lines.add(Component.literal("pieces=1 ならブロックはつながったまま、2 以上なら次の tick で分割されます"
+                + "（面・辺・角の接触と接着ボンドを接続として数えます）")
                 .withStyle(ChatFormatting.GRAY));
+        lines.add(Component.literal("aligned=no の剛体は、ブロックのグリッドに揃っていないので分解できません"
+                + "（本家と同じく失敗します）").withStyle(ChatFormatting.GRAY));
 
         for (Component line : lines) {
             player.sendSystemMessage(line);

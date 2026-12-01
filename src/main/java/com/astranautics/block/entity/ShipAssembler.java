@@ -435,8 +435,12 @@ public final class ShipAssembler {
     }
 
     /**
-     * Face-connected flood fill, without a level: the caller decides which positions may be
-     * entered. Kept pure so the "only the back face joins" rule can be unit tested.
+     * Flood fill over the same 26-neighbourhood {@link HullGraph} uses, without a level: the
+     * caller decides which positions may be entered. Kept pure so the "only the back face joins"
+     * rule can be unit tested.
+     *
+     * <p>Edge and corner contact counts, because the original's guide says the glued blocks
+     * "plus blocks touching along diagonal edges" become one contraption.</p>
      *
      * <p>The seeds are <em>not</em> checked with {@code passable}: a caller that only knows the
      * back neighbour has already established that it is part of the hull.</p>
@@ -455,8 +459,9 @@ public final class ShipAssembler {
             if (!visited.add(pos)) {
                 continue;
             }
-            for (Direction direction : Direction.values()) {
-                cursor.setWithOffset(pos, direction);
+            for (BlockPos offset : HullGraph.NEIGHBOURS) {
+                cursor.set(pos.getX() + offset.getX(), pos.getY() + offset.getY(),
+                        pos.getZ() + offset.getZ());
                 if (visited.contains(cursor) || cursor.distSqr(origin) > radiusSq) {
                     continue;
                 }
