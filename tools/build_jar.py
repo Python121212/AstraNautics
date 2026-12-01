@@ -39,7 +39,7 @@ import sys
 import zipfile
 
 MOD_ID = "astranautics"
-MOD_VERSION = "3.31.0"
+MOD_VERSION = "3.31.1"
 MOD_NAME = "AstraNautics"
 MOD_AUTHORS = "Python121212"
 MOD_DESCRIPTION = (

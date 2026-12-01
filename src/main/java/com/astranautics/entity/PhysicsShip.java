@@ -2710,7 +2710,9 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             return false;
         }
         this.lastPunchPlayer = null;
-        if (level.getGameTime() - this.lastPunchTick > 6L) {
+        // The hold that turns a click into mining is a handful of ticks long, so the punch has to
+        // stay undoable for at least that long (0.6 s here, twice the mining threshold).
+        if (level.getGameTime() - this.lastPunchTick > 12L) {
             return false;
         }
         this.body.applyImpulseAt(new Vector3d(this.lastPunchImpulse).negate(), this.lastPunchPoint);
