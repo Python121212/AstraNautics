@@ -249,17 +249,29 @@ PhysicsShipRenderer … クォータニオンで姿勢を適用し、全ボク�
 * 追加は `AstraConfig.MAX_BLOCKS` まで。クリエイティブ以外ではアイテムを 1 個消費します。
 * 追加後は構造をクライアントへ再同期（`structureSyncPending`）。
 
-## 取り外し / 採掘（v3.5.0）
+## 取り外し / 採掘（v3.5.0 / v3.31.0 でヒビと欠片）
 
 * **左クリック長押し** → 視線の先のボクセルを、**バニラと同じ計算式**で壊します
   （`state.getDestroyProgress(player, level, pos)` を 1 tick ぶんずつ積算。硬さ・適正ツール・
   効率・水中ペナルティまでバニラ準拠）。たとえば硬さ 1.5 の石は素手で 7.5 秒、
   木のツルハシで約 1.1 秒です（バニラと同じ）。
 * バニラはエンティティへの攻撃パケットをクリックごとに 1 回しか送らないため、
-  **クライアントが `MineTick`（`astranautics:physics`, `shipId` + `cell`）を 2 tick ごとに送信**し、
+  **クライアントが `MineTick`（`astranautics:physics`, `shipId` + `cell`）を 1 tick ごとに送信**し、
   サーバーが `VoxelMining` で進捗をプレイヤー（UUID）× ボクセルごとに保持します。
   パケットが 10 tick 途切れると進捗は破棄されます（バニラの「離すとリセット」相当）。
-* **クリエイティブは 1 tick で破壊**（`abilities.instabuild`）。
+  ボタンを離したときは `MineTick(-1, …)` を 1 回だけ送り、ヒビを即座に消します。
+* **ヒビ（v3.31.0）**: 船体はエンティティなので、バニラの `destroyingBlocks` には載らず、
+  掘ってもヒビが出ませんでした。そこでサーバーが進捗を **`MineState`**
+  （`shipId` + `cell` + `progress`、`PacketDistributor.TRACKING_ENTITY_AND_SELF` で船を見ている全員へ）
+  に載せて送り、クライアントが `block/destroy_stage_0..9` を
+  `BlockRenderDispatcher#renderBreakingTexture` で描きます（`HullCracks.stage` が 0..9 に丸め）。
+  自分の画面も他のプレイヤーの画面も**同じ進捗**なので、掘っている本人と観客でズレません。
+  重ね描きは `crumblingBufferSource` と 0.004 の膨らみで、ブロック面との z ファイトを避けています。
+* **欠片（v3.31.0）**: ヒット音（5 tick ごと）に合わせて、そのブロック自身の
+  `BlockParticleOption(ParticleTypes.BLOCK, state)` を 3 個まわりのばらまきます。破壊時は
+  バニラと同じ `levelEvent(2001, …)`（破片のフルバースト）＋ブレイク音。
+* 掘っている間は腕を 4 tick ごとに振ります（バニラの `continueDestroyBlock` と同じ間隔）。
+* **クリエイティブは 1 tick で破壊**（`abilities.instabuild`）。ヒビは出ません（一瞬で消えるため）。
 * 壊したブロックはドロップし、チェストなどは保存されている中身もドロップします。
 * 破壊中は 5 tick ごとにヒット音（`SoundType.getHitSound`）を鳴らします。
 * **短い左クリックは「叩いて動かす」**（`applyImpulseAt`）。押し続けて採掘に移行した場合は

@@ -2,6 +2,7 @@ package com.astranautics.client;
 
 import com.astranautics.block.PropellerBlock;
 import com.astranautics.entity.PhysicsShip;
+import com.astranautics.physics.HullCracks;
 import com.astranautics.physics.ShipStructure;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -12,10 +13,12 @@ import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.resources.model.ModelBakery;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraftforge.client.model.data.ModelData;
 import org.joml.Matrix4f;
 import org.joml.Quaterniond;
 import org.joml.Quaternionf;
@@ -85,6 +88,58 @@ public class PhysicsShipRenderer extends EntityRenderer<PhysicsShip> {
         }
     }
 
+    /**
+     * The vanilla destroy-stage overlay on a voxel that is being mined.
+     *
+     * <p>A hull is an entity, so the vanilla {@code destroyingBlocks} map never sees it and nothing
+     * cracks while the pickaxe swings. The server sends the real progress ({@code MineState}); this
+     * draws the same ten crack stages a block would get, on any voxel being mined - the local
+     * player's and everyone else's.</p>
+     *
+     * <p>The overlay is drawn with the crumbling buffer and a tiny inflation, because the crack is
+     * coplanar with the block face it sits on.</p>
+     */
+    private void renderCracks(PhysicsShip entity, ShipStructure structure, Vector3d centerOfMass,
+                              PoseStack poseStack) {
+        var cracks = ClientMiningHandler.cracks(entity.getId());
+        if (cracks.isEmpty()) {
+            return;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.level == null) {
+            return;
+        }
+        BlockRenderDispatcher dispatcher = minecraft.getBlockRenderer();
+        // The crack is rendered as a model, and the renderer culls faces against the block at the
+        // position it is given. The hull is not in the world, so pass a position that is air (the
+        // camera) - otherwise a solid neighbour would cull the very faces that are visible.
+        BlockPos air = BlockPos.containing(minecraft.gameRenderer.getMainCamera().getPosition());
+
+        for (var crack : cracks) {
+            BlockPos cell = crack.getKey();
+            BlockState state = structure.voxels().get(cell);
+            if (state == null || state.isAir()) {
+                continue;
+            }
+            int stage = HullCracks.stage(crack.getValue());
+            VertexConsumer consumer = minecraft.renderBuffers().crumblingBufferSource()
+                    .getBuffer(ModelBakery.DESTROY_TYPES.get(stage));
+
+            poseStack.pushPose();
+            poseStack.translate(
+                    cell.getX() + 0.5D - centerOfMass.x,
+                    cell.getY() + 0.5D - centerOfMass.y,
+                    cell.getZ() + 0.5D - centerOfMass.z);
+            poseStack.translate(-0.5D, -0.5D, -0.5D);
+            poseStack.translate(-0.002D, -0.002D, -0.002D);
+            poseStack.scale(1.004F, 1.004F, 1.004F);
+            dispatcher.renderBreakingTexture(state, air, minecraft.level, poseStack, consumer,
+                    ModelData.EMPTY);
+            poseStack.popPose();
+        }
+        minecraft.renderBuffers().crumblingBufferSource().endBatch();
+    }
+
     private static boolean hasAnyPropeller(ShipStructure structure) {
         for (BlockState state : structure.voxels().values()) {
             if (state.getBlock() instanceof PropellerBlock) {
@@ -150,6 +205,8 @@ public class PhysicsShipRenderer extends EntityRenderer<PhysicsShip> {
                     packedLight, OverlayTexture.NO_OVERLAY);
             poseStack.popPose();
         }
+
+        this.renderCracks(entity, structure, centerOfMass, poseStack);
 
         this.renderThrustArrows(structure, centerOfMass, poseStack, bufferSource);
 

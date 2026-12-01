@@ -17,7 +17,8 @@ import java.util.function.Supplier;
 /**
  * Client to server channel: "still holding the attack button on this hull voxel" (so the
  * server can mine with survival timings), "this dial was turned to this angle", and "these
- * are the steering keys of the player riding this hull".
+ * are the steering keys of the player riding this hull". The server answers with the mining
+ * progress of each voxel, so the client can draw cracks on it like a normal block.
  */
 public final class PhysicsNetwork {
     private static final String PROTOCOL = "2";
@@ -53,6 +54,11 @@ public final class PhysicsNetwork {
                 .encoder(GlueSync::encode)
                 .decoder(GlueSync::decode)
                 .consumerMainThread(GlueSync::handle)
+                .add();
+        CHANNEL.messageBuilder(MineState.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(MineState::encode)
+                .decoder(MineState::decode)
+                .consumerMainThread(MineState::handle)
                 .add();
     }
 
