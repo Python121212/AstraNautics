@@ -1,8 +1,16 @@
-# Create: Aeronautics 再レビュー（v3.13.0）
+# Create: Aeronautics との突き合わせ
 
-Create: Aeronautics（とその土台 Sable / Create Simulated / Create Offroad）を**一次情報から読み直し**、
-この MOD（AstraNautics）の**ブロック仕様・計算式・テクスチャ制作・操作方法**と突き合わせた記録です。
+本家 Create: Aeronautics（＋ Sable）の**公開仕様・ガイド**と、この MOD の実装を**版ごとに**
+突き合わせた記録です。「本家はこう書いてある / こちらはこうした」を残すのが目的なので、
+実装の説明というより**判断の理由**が中心です。
 
+* 概要・操作は [README](../README.md)、物理の内部仕様は [PHYSICS.md](PHYSICS.md)
+* 各節の見出しにある版は、その仕様合わせを入れたリリースです（最新は v3.27.0 = §12）
+* 未実装・意図的に違う点は「この MOD」列に明記しています
+
+---
+
+土台の Sable / Create Simulated / Create Offroad も含め、**一次情報から読み直して**突き合わせています。
 参照した資料:
 
 - Create Aeronautics Wiki（Miraheze）の各ブロックページ — Propeller bearing / Symmetric Sail /
