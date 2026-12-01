@@ -175,12 +175,12 @@ class ShipAssemblerTest {
     }
 
     /**
-     * The same two piles, but glued before assembly: Create: Aeronautics glues the build first
-     * and the glue is what defines the contraption, so a bonded pair across the gap must come out
-     * as one body instead of two.
+     * v3.29.0: glue never welds two piles into one hull. The rule the player sees is "no block
+     * between them, two bodies"; glue is what holds a <em>single</em> hull together once blocks
+     * are knocked out of it.
      */
     @Test
-    void glueAcrossTheGapMakesOneShip() {
+    void glueDoesNotWeldTwoPilesIntoOneShip() {
         BlockPos own = p(0, 0, 2);
         Set<BlockPos> world = box(-3, 0, 2, -1, 1, 4);
         world.addAll(box(1, 0, 2, 3, 1, 4));
@@ -189,13 +189,8 @@ class ShipAssemblerTest {
                 pos -> ShipAssembler.behind(own, Direction.NORTH, pos) && world.contains(pos));
         found.add(own);
 
-        HullGraph.Bond bond = HullGraph.Bond.of(p(-1, 0, 2), p(1, 0, 2));
-        assertTrue(bond.distance() <= HullGraph.GLUE_REACH, "a two block jump is within reach");
-
         assertEquals(2, ShipAssembler.pieces(found, own, p(0, 0, 3)).size(),
-                "unglued, the gap still splits the build");
-        assertEquals(1, ShipAssembler.pieces(found, own, p(0, 0, 3), List.of(bond)).size(),
-                "glue across the gap makes one ship");
+                "two piles with a gap are two ships, glued or not");
     }
 
     @Test
