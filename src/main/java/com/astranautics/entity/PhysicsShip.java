@@ -2636,8 +2636,9 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         // While the player holds the attack button the hull is being mined: do not
         // punch it away from under the crosshair.
         if (attacker instanceof Player player) {
-            BlockPos target = this.raycastCell(player.getEyePosition(), player.getLookAngle());
-            if (target != null && VoxelMining.isMining((ServerPlayer) player, this, target)) {
+            // Anywhere on this hull: the aim wanders a voxel while the pickaxe swings, and a
+            // punch in the middle of mining would shove the block out from under the cracks.
+            if (VoxelMining.isMiningAnything((ServerPlayer) player, this)) {
                 return true;
             }
         }

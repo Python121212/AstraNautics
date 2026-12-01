@@ -1,11 +1,17 @@
 package com.astranautics.physics;
 
 import com.astranautics.entity.PhysicsShip;
+import com.astranautics.network.MineState;
+import com.astranautics.network.PhysicsNetwork;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.BlockParticleOption;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraftforge.network.PacketDistributor;
+import org.joml.Vector3d;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -18,8 +24,18 @@ import java.util.UUID;
  * entity, so the client streams {@code MineTick} messages while the attack button is
  * held. The server turns those into progress with vanilla's own per-tick figure
  * ({@code BlockState#getDestroyProgress}), which already accounts for hardness, the
- * correct tool, efficiency and the underwater penalty. Creative players break the
- * block on the first tick.</p>
+ * correct tool, tool tier and speed, efficiency and the underwater penalty. Creative
+ * players break the block on the first tick.</p>
+ *
+ * <p>Two things make it read like mining a block rather than "the block vanished":
+ * <ul>
+ *   <li><b>cracks</b>: the progress is sent back to everyone tracking the ship
+ *       ({@link MineState}), so the client draws the vanilla destroy-stage overlay on that
+ *       voxel;</li>
+ *   <li><b>debris</b>: each hit puff spawns a couple of the block's own break particles, and the
+ *       final break still uses the vanilla break sound plus the full particle burst.</li>
+ * </ul>
+ * </p>
  */
 public final class VoxelMining {
     /** Ticks without a packet after which the progress is dropped (vanilla resets on release). */
@@ -45,28 +61,40 @@ public final class VoxelMining {
             if (hit == null) {
                 return 0.0D;
             }
-            float progress = hit.getDestroyProgress(player, level, ship.blockPosition());
+            // Measure at the block's real place in the world: vanilla's "feet in water" penalty
+            // and light-based rules read the position, and the hull is not where the ship entity
+            // happens to sit.
+            Vector3d world = ship.worldCellCenter(cell, new Vector3d());
+            BlockPos at = BlockPos.containing(world.x, world.y, world.z);
+            float progress = hit.getDestroyProgress(player, level, at);
             return progress <= 0.0F ? 0.0D : progress;
         }
     }
 
-    /** Clears the mining state of every player. */
+    /** Clears the mining state of every player (server start / stop). */
     public static void clear() {
         STATES.clear();
     }
 
-    /** True if this player is currently mining this exact voxel of this hull. */
-    public static boolean isMining(ServerPlayer player, PhysicsShip ship, BlockPos cell) {
+    /** True if this player is mining anything on this hull (used to mute punching). */
+    public static boolean isMiningAnything(ServerPlayer player, PhysicsShip ship) {
         State state = STATES.get(player.getUUID());
-        if (state == null || state.shipId != ship.getId() || !state.cell.equals(cell)) {
-            return false;
-        }
-        return player.level().getGameTime() - state.lastTick <= TIMEOUT;
+        return state != null && state.shipId == ship.getId()
+                && player.level().getGameTime() - state.lastTick <= TIMEOUT;
     }
 
     /** Server side: one tick of holding the attack button on {@code cell}. */
     public static void onMineTick(ServerPlayer player, int shipId, BlockPos cell) {
         if (!(player.level() instanceof ServerLevel level)) {
+            return;
+        }
+        // A negative ship id is the client saying "let go": stop cracking at once instead of
+        // waiting for the timeout, so the overlay disappears when the button does.
+        if (shipId < 0) {
+            State released = STATES.remove(player.getUUID());
+            if (released != null && level.getEntity(released.shipId) instanceof PhysicsShip ship) {
+                sendProgress(ship, released.cell, MineState.CLEARED);
+            }
             return;
         }
         if (!(level.getEntity(shipId) instanceof PhysicsShip ship) || ship.isRemoved()) {
@@ -75,21 +103,26 @@ public final class VoxelMining {
         }
         ShipStructure structure = ship.getStructure();
         if (structure == null || !structure.voxels().containsKey(cell)) {
-            STATES.remove(player.getUUID());
+            statesRemove(player, ship);
             return;
         }
 
         // Creative breaks instantly, exactly like a block.
         if (player.getAbilities().instabuild) {
             ship.breakVoxelAt(level, cell);
-            STATES.remove(player.getUUID());
+            statesRemove(player, ship);
             return;
         }
 
         long now = level.getGameTime();
         State state = STATES.get(player.getUUID());
-        if (state == null || state.shipId != shipId || !state.cell.equals(cell)
-                || now - state.lastTick > TIMEOUT) {
+        boolean fresh = state == null || state.shipId != shipId || !state.cell.equals(cell)
+                || now - state.lastTick > TIMEOUT;
+        if (fresh) {
+            if (state != null) {
+                // The player moved to another cell: the old one stops cracking.
+                sendProgress(ship, state.cell, MineState.CLEARED);
+            }
             state = new State();
             // The click that started this hold also punched the hull: take that back.
             ship.undoLastPunch(level, player);
@@ -99,15 +132,22 @@ public final class VoxelMining {
             STATES.put(player.getUUID(), state);
         }
 
+        // One packet per tick from the client, so one tick of vanilla progress. The clamp only
+        // covers a stalled packet (server hitch), where a longer gap must not break the block
+        // faster than vanilla would.
         long elapsed = state.lastTick == 0L ? 1L : Math.max(1L, Math.min(4L, now - state.lastTick));
         state.lastTick = now;
         state.progress += elapsed * state.progressPerTick(level, ship, cell, player);
 
         if (state.progress >= 1.0D) {
+            // Break first, then tell the clients to stop drawing cracks here: the block is gone.
             ship.breakVoxelAt(level, cell);
-            STATES.remove(player.getUUID());
+            statesRemove(player, ship);
             return;
         }
+
+        // Cracks for everyone who can see the ship (the miner included).
+        sendProgress(ship, cell, (float) Math.min(1.0D, state.progress));
 
         if (now - state.lastSound >= SOUND_INTERVAL) {
             state.lastSound = now;
@@ -116,7 +156,24 @@ public final class VoxelMining {
                 level.playSound(null, player.getX(), player.getY(), player.getZ(),
                         hitState.getSoundType().getHitSound(), SoundSource.BLOCKS, 0.35F,
                         0.6F + level.random.nextFloat() * 0.2F);
+                // A couple of the block's own chips fly off, the way a pickaxe throws them.
+                Vector3d at = ship.worldCellCenter(cell, new Vector3d());
+                level.sendParticles(new BlockParticleOption(ParticleTypes.BLOCK, hitState),
+                        at.x, at.y, at.z, 3, 0.22D, 0.22D, 0.22D, 0.02D);
             }
         }
+    }
+
+    /** Drops a player's progress and tells everyone the crack on that cell is over. */
+    private static void statesRemove(ServerPlayer player, PhysicsShip ship) {
+        State state = STATES.remove(player.getUUID());
+        if (state != null) {
+            sendProgress(ship, state.cell, MineState.CLEARED);
+        }
+    }
+
+    private static void sendProgress(PhysicsShip ship, BlockPos cell, float progress) {
+        PhysicsNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> ship),
+                new MineState(ship.getId(), cell, progress));
     }
 }
