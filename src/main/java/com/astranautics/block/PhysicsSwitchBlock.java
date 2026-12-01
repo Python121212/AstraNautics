@@ -67,11 +67,18 @@ public class PhysicsSwitchBlock extends BaseEntityBlock {
         builder.add(ENABLED, FACING);
     }
 
-    /** The lever face points back at the player: the clicked face becomes the back. */
+    /**
+     * The lever face points back at the player.
+     *
+     * <p>{@link BlockPlaceContext#getClickedFace()} is the face of the block that was clicked,
+     * i.e. the face pointing at the player, which is exactly the side the lever has to face: the
+     * switch is placed on that side, so the face it was placed against (the hull) ends up as its
+     * back. That is the whole rule - no inversion - and it is why a switch placed on a deck
+     * assembles the deck and not the air in front of the lever.</p>
+     */
     @Override
     public BlockState getStateForPlacement(BlockPlaceContext context) {
-        Direction front = context.getClickedFace().getOpposite();
-        return this.defaultBlockState().setValue(FACING, front);
+        return this.defaultBlockState().setValue(FACING, context.getClickedFace());
     }
 
     /** The face the hull hangs on: the opposite of the lever face. */
