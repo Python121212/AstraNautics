@@ -155,6 +155,7 @@ class HullGraphTest {
     void reachIsBounded() {
         assertEquals(HullGraph.GLUE_REACH, 4);
         assertTrue(HullGraph.withinReach(p(0, 0), new BlockPos(2, 2, 2)));
-        assertFalse(HullGraph.withinReach(p(0, 0), new BlockPos(4, 4, 4)));
+        assertTrue(HullGraph.withinReach(p(0, 0), new BlockPos(4, 4, 4)), "the reach is 4, measured diagonally");
+        assertFalse(HullGraph.withinReach(p(0, 0), new BlockPos(5, 0, 0)));
     }
 }
