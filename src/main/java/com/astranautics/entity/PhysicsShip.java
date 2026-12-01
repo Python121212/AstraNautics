@@ -680,6 +680,8 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             Matrix3d rotation = new Matrix3d(this.body.getRotationMatrix());
             Vector3d local = new Vector3d();
             Vector3d world = new Vector3d();
+            // Where each cell actually lands, so the glue can go back on the blocks.
+            Map<BlockPos, BlockPos> placement = new LinkedHashMap<>();
 
             for (Map.Entry<BlockPos, BlockState> entry : this.structure.voxels().entrySet()) {
                 this.structure.localCenterRelativeToCom(entry.getKey(), local);
@@ -687,6 +689,7 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
                 world.add(this.body.position);
 
                 BlockPos target = BlockPos.containing(world.x, world.y, world.z);
+                placement.put(entry.getKey(), target);
                 BlockState state = entry.getValue();
                 CompoundTag storedData = this.blockEntities.get(entry.getKey());
                 if (state.getBlock() instanceof HookBlock) {
@@ -720,6 +723,19 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
                     Block.popResource(level, target, new ItemStack(state.getBlock()));
                 }
             }
+
+            // The glue this hull carried goes back onto the blocks it just put down, so a build
+            // that was glued before assembly is still glued after disassembly (and the marker
+            // shows it again at the right place).
+            GlueStore store = GlueStore.get(level);
+            for (HullGraph.Bond bond : this.glue) {
+                BlockPos first = placement.get(bond.a());
+                BlockPos second = placement.get(bond.b());
+                if (first != null && second != null && !first.equals(second)) {
+                    store.add(HullGraph.Bond.of(first, second));
+                }
+            }
+            this.glue.clear();
             this.structure = null;
         }
         this.discard();
@@ -741,6 +757,10 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
                 this.body.setMassProperties(loaded.getMass(), loaded.getInertiaLocal());
             }
         }
+
+        // A hull read from disk is one body until proven otherwise: the first server tick checks
+        // that its blocks are still one piece (an older save may hold two pieces welded together).
+        this.splitCheckPending = true;
 
         if (tag.contains("Body", Tag.TAG_COMPOUND)) {
             CompoundTag bodyTag = tag.getCompound("Body");

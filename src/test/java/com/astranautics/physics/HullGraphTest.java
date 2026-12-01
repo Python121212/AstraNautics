@@ -77,21 +77,19 @@ class HullGraphTest {
     }
 
     /**
-     * v3.27.0: the original's guide says the glued blocks "plus blocks touching along diagonal
-     * edges" become one contraption, so an edge or corner contact holds a hull together too.
+     * v3.28.0: only a shared face holds a hull together. Two parts with <b>no block between
+     * them</b> - touching corner to corner - are two pieces with their own physics, which is what
+     * the player sees.
      */
     @Test
-    void facesEdgesAndCornersConnect() {
+    void onlyFacesConnect() {
         assertTrue(HullGraph.touches(p(0, 0), p(1, 0)), "face");
-        assertTrue(HullGraph.touches(p(0, 0), p(1, 1)), "diagonal edge/corner");
-        assertTrue(HullGraph.touches(new BlockPos(0, 0, 0), new BlockPos(1, 1, 1)), "corner");
+        assertFalse(HullGraph.touches(p(0, 0), p(1, 1)), "a corner is not a face");
+        assertFalse(HullGraph.touches(new BlockPos(0, 0, 0), new BlockPos(1, 1, 1)), "corner");
 
         Set<BlockPos> diagonal = Set.of(p(0, 0), p(1, 1));
-        assertEquals(1, HullGraph.components(diagonal, Set.of()).size());
-
-        // One block of air between two cells is still a gap: those are two pieces.
-        assertFalse(HullGraph.touches(p(0, 0), p(2, 0)));
-        assertFalse(HullGraph.touches(new BlockPos(0, 0, 0), new BlockPos(0, 2, 2)));
+        assertEquals(2, HullGraph.components(diagonal, Set.of()).size(),
+                "no block in between: two bodies");
         assertEquals(2, HullGraph.components(Set.of(p(0, 0), p(2, 2)), Set.of()).size());
     }
 

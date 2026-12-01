@@ -107,7 +107,12 @@ public final class GlueHighlighter {
         Matrix4f matrix = pose.last().pose();
 
         // Glue on ordinary blocks: drawn in world coordinates, so it stays where it was painted.
+        // A bond whose blocks are no longer there is not drawn at all - the mark must not hang in
+        // the air after the build was assembled, mined or moved.
         for (HullGraph.Bond bond : worldBonds) {
+            if (!blocksExist(minecraft.level, bond)) {
+                continue;
+            }
             boxWorld(lines, pose, bond.a(), BOND_R, BOND_G, BOND_B, BOND_A);
             boxWorld(lines, pose, bond.b(), BOND_R, BOND_G, BOND_B, BOND_A);
             linkWorld(lines, matrix, centerOf(bond.a()), centerOf(bond.b()), LINK_R, LINK_G, LINK_B, LINK_A);
@@ -205,6 +210,11 @@ public final class GlueHighlighter {
                 .color(red, green, blue, alpha).normal(direction.x, direction.y, direction.z).endVertex();
         lines.vertex(matrix, (float) bx, (float) by, (float) bz)
                 .color(red, green, blue, alpha).normal(direction.x, direction.y, direction.z).endVertex();
+    }
+
+    /** Both ends of a bond must still be blocks; air means the glue is stale. */
+    private static boolean blocksExist(net.minecraft.world.level.Level level, HullGraph.Bond bond) {
+        return !level.getBlockState(bond.a()).isAir() && !level.getBlockState(bond.b()).isAir();
     }
 
     /** Centre of a world block, as a scratch vector. */

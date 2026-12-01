@@ -531,3 +531,33 @@ F    = q·liftGain·2s√(1−s²)·n_perp − q·dragGain·(0.08+s²)·v̂
 * `ShipAssemblerTest.aDiagonalContactJoinsTheFill` / `aOneBlockGapBreaksTheFill`
 * `GridAlignmentTest`（5 件）: 90/180/270° と合成回転は可、45°/10°/30° は不可、0.5° は許容、
   セル中心の境界、許容値の妥当性
+
+---
+
+## 13. v3.28.0 で直したこと（間のブロックが無ければ分離・グルーの跡）
+
+### 13.1 何が起きていたか
+
+* **分離されない**: v3.27.0 の 26 近傍により、**間にブロックが無い**のに角/辺で触れている 2 つの
+  構造が 1 体になっていました（2 枚目のスクリーンショットの 2 つの塊）。
+* **接着の跡が消えない**: 組み立てでブロックが船へ移っても `GlueStore` のボンドが残るため、
+  クライアントが**何も無い場所**に薄黄色の枠と線を描き続けていました。
+
+### 13.2 変更
+
+* `HullGraph`: 26 近傍 → **6 近傍（面のみ）** に戻しました（`HullGraph.FACES`）。
+  「間にブロックが無ければ別々、1 つずつが独立した剛体」がプレイヤーの見た目と一致します。
+  斜めを止めたい場合は糊で補強する、という本家の使い方に寄せています。
+* `ShipAssembler`: 組み立てで船に入ったボンドは **`GlueStore` から取り除き**、船へ引き渡します
+  （マーカーは物理中に出ない）。
+* `PhysicsShip#dissolve`: 船が持っていたボンドを、ブロックを戻した**実際のセル**へ書き戻します。
+* `GlueHighlighter`: **両端がブロックでないボンドは描かない**（古い跡が空中に残らない）。
+* `BlockEvent.BreakEvent` で `GlueStore.removeTouching`（壊したブロックの糊を落とす）。
+* `PhysicsShip#readAdditionalSaveData` で `splitCheckPending = true`（読み込み直後に必ず再検査）。
+* 新コマンド **`/astranautics resplit`**: 近くの剛体をその場で再検査して分割。
+
+### 13.3 検証
+
+* `HullGraphTest.onlyFacesConnect` / `ShipAssemblerTest.aDiagonalContactDoesNotJoinTheFill`
+  （斜めだけの接触は別の剛体）と `aOneBlockGapBreaksTheFill`（隙間は当然別）
+* `/astranautics pieces` の `pieces=2` と `/astranautics resplit` の分割数で実機確認できます
