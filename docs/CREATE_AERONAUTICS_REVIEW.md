@@ -482,3 +482,44 @@ F    = q·liftGain·2s√(1−s²)·n_perp − q·dragGain·(0.08+s²)·v̂
 * `ShipAssemblerTest` に `glueAcrossTheGapMakesOneShip`（同じ 2 つの山が、グルー無しなら 2 体、
   ボンド 1 本で 1 体）を追加
 * CI（`gradlew build`）でコンパイルと全テスト
+
+---
+
+## 12. v3.27.0 で本家仕様に合わせたこと（斜め接触・分解の整列条件）
+
+### 12.1 本家の記述（再掲）と実装
+
+| 本家 | 出典 | この MOD（v3.27.0） |
+| --- | --- | --- |
+| グルーで固めたブロックに加えて、**斜め（edges）で接しているブロックも 1 つの contraption** | 本家ガイド: "The glued blocks, plus blocks touching along diagonal edges, become one contraption." | 連結を **26 近傍**（面・辺・角）に。組み立てと分割で同じ `HullGraph.NEIGHBOURS` を使う |
+| 分解は**グリッドに整列を試み、できないと失敗して物理体のまま** | Fandom「Physics Assembler」 | `physics/GridAlignment` で判定。90° 単位（±0.02）＋ セル中心 ±0.25 のときだけ成功 |
+| 分解は地面から遠すぎても失敗する | 同上 | **未実装**（整列のみ判定） |
+
+### 12.2 実装
+
+* `physics/HullGraph`
+  * `NEIGHBOURS`（26 個、public）を追加。`components` と `touches`（`max(|dx|,|dy|,|dz|) == 1`）が使う
+  * `ShipAssembler.flood` も同じ配列を回すので、組み立てと分割の近傍が必ず一致する
+  * 1 ブロック分の隙間（チェビシェフ距離 2）は今までどおり別ピース
+* `block/entity/ShipAssembler`: `flood` の近傍を `Direction.values()`（6）から `NEIGHBOURS`（26）へ
+* `physics/GridAlignment`（新規・純粋関数）
+  * `rotationIsSquare(Matrix3d)`: 要素が `rint` から `ROTATION_TOLERANCE = 0.02`（約 1.1°）以内
+  * `onGridCentre(double)`: 小数部が 0.5 から `CELL_TOLERANCE = 0.25` 以内
+* `entity/PhysicsShip`
+  * `canRestoreToGrid()`（全セルのワールド中心を回して判定）
+  * `enum Restore { RESTORED, NOTHING, MISALIGNED }` と `restore(level, requireAlignment)`
+  * 船内スイッチをクリックした分解も `restore(level, true)`
+* `block/entity/PhysicsSwitchBlockEntity`
+  * `dissolveNow(level, requireAlignment)` と `lastDissolveRefused`
+  * プレイヤーの右クリック（`apply(..., player)`）は整列必須。失敗時はレバーを戻してメッセージ
+  * スイッチ破壊（`dissolveOnRemoval`）・自動 tick・エラー退避は従来どおり無条件で戻す
+  * 失敗はログ `disassembly refused at ...: the hull is not aligned to the grid`
+* lang: `message.astranautics.ship.misaligned`（en / ja）
+* `command`: `/astranautics pieces` の各行に `aligned=yes|no`
+
+### 12.3 検証
+
+* `HullGraphTest.facesEdgesAndCornersConnect`（面・辺・角は繋がる／チェビシェフ距離 2 は別）
+* `ShipAssemblerTest.aDiagonalContactJoinsTheFill` / `aOneBlockGapBreaksTheFill`
+* `GridAlignmentTest`（5 件）: 90/180/270° と合成回転は可、45°/10°/30° は不可、0.5° は許容、
+  セル中心の境界、許容値の妥当性

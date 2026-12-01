@@ -21,27 +21,47 @@ import java.util.Set;
  * before this class the middle of a bridge could be blown out and the two halves would keep
  * flying in formation. Create: Aeronautics splits a contraption into one contraption per
  * disconnected piece, and this is the equivalent: two cells belong to the same piece when they
- * share a face, or when the player has glued them together with {@link Bond}s (which is what
- * lets a hull survive losing the blocks between two parts).</p>
+ * touch - face, edge or corner - or when the player has glued them together with {@link Bond}s
+ * (which is what lets a hull survive losing the blocks between two parts).</p>
  *
- * <p>Only <b>face</b> contact counts. Diagonally touching blocks are two pieces, exactly like
- * Create: assembled contraptions are built by face-adjacency flood fill.</p>
+ * <p><b>Edge and corner contact counts</b> (v3.27.0). The original's guide is explicit:
+ * "the glued blocks, plus blocks touching along diagonal edges, become one contraption". So the
+ * neighbourhood is the full 26 and a diagonal join is part of the same body - a build does not
+ * fall into two pieces just because it touches corner to corner. One block of air between two
+ * cells is still a real gap: those two are separate.</p>
  *
  * <p>Everything here is pure: no world, no entity, so it can be unit tested without a
  * Minecraft bootstrap.</p>
  */
 public final class HullGraph {
-    /** Face neighbours only: diagonals must not weld a hull together. */
-    private static final BlockPos[] FACES = {
-            new BlockPos(1, 0, 0), new BlockPos(-1, 0, 0),
-            new BlockPos(0, 1, 0), new BlockPos(0, -1, 0),
-            new BlockPos(0, 0, 1), new BlockPos(0, 0, -1)
-    };
+    /**
+     * The 26 neighbours: face, edge and corner contact all hold a hull together.
+     *
+     * <p>Public because the assembler's flood fill has to use exactly the same neighbourhood -
+     * if it did not, the lever would build one contraption and the physics would immediately
+     * cut it in two.</p>
+     */
+    public static final BlockPos[] NEIGHBOURS = buildNeighbours();
 
     /** How far apart two cells may be and still be glued (a small gap can be bridged). */
     public static final int GLUE_REACH = 4;
 
     private HullGraph() {
+    }
+
+    private static BlockPos[] buildNeighbours() {
+        BlockPos[] offsets = new BlockPos[26];
+        int index = 0;
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dy = -1; dy <= 1; dy++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    if (dx != 0 || dy != 0 || dz != 0) {
+                        offsets[index++] = new BlockPos(dx, dy, dz);
+                    }
+                }
+            }
+        }
+        return offsets;
     }
 
     /**
@@ -98,12 +118,12 @@ public final class HullGraph {
         }
     }
 
-    /** True when the two cells share a face. */
+    /** True when the two cells touch: face, edge or corner (26 neighbourhood). */
     public static boolean touches(BlockPos a, BlockPos b) {
         int dx = Math.abs(a.getX() - b.getX());
         int dy = Math.abs(a.getY() - b.getY());
         int dz = Math.abs(a.getZ() - b.getZ());
-        return dx + dy + dz == 1;
+        return Math.max(dx, Math.max(dy, dz)) == 1;
     }
 
     /** Drops bonds that are no longer usable: an end is gone, or the pair is too far apart. */
@@ -133,7 +153,7 @@ public final class HullGraph {
      * passengers and its engine state.</p>
      */
     public static List<Set<BlockPos>> components(Set<BlockPos> cells, Collection<Bond> bonds) {
-        // Cell -> cells it is glued to. Face neighbours are looked up on the fly.
+        // Cell -> cells it is glued to. Touching neighbours are looked up on the fly.
         Map<BlockPos, List<BlockPos>> glued = new HashMap<>();
         for (Bond bond : retain(bonds, cells)) {
             glued.computeIfAbsent(bond.a(), key -> new ArrayList<>()).add(bond.b());
@@ -155,7 +175,7 @@ public final class HullGraph {
                 BlockPos cell = queue.poll();
                 piece.add(cell);
 
-                for (BlockPos offset : FACES) {
+                for (BlockPos offset : NEIGHBOURS) {
                     cursor.set(cell.getX() + offset.getX(), cell.getY() + offset.getY(),
                             cell.getZ() + offset.getZ());
                     BlockPos next = cursor.immutable();

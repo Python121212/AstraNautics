@@ -54,6 +54,8 @@ public class PhysicsSwitchBlockEntity extends BlockEntity {
     private ShipAssembler.Reason lastReason = ShipAssembler.Reason.NONE;
     private int lastReasonArg;
     private String lastDetail = "";
+    /** True when the last disassembly was refused because the hull is not aligned to the grid. */
+    private boolean lastDissolveRefused;
 
     public PhysicsSwitchBlockEntity(BlockPos pos, BlockState state) {
         super(ModBlockEntities.PHYSICS_SWITCH.get(), pos, state);
@@ -130,7 +132,17 @@ public class PhysicsSwitchBlockEntity extends BlockEntity {
             PhysicsShip nearby = player == null ? null : findNearbyShip(serverLevel, pos);
             if (nearby != null) {
                 int blocks = nearby.getStructure() == null ? 0 : nearby.getStructure().voxels().size();
-                nearby.dissolve(serverLevel);
+                // Disassembly only works when the hull is square to the grid: the original
+                // tries to align the blocks and leaves the contraption physical when it cannot.
+                if (nearby.restore(serverLevel, player != null) != PhysicsShip.Restore.RESTORED) {
+                    serverLevel.setBlock(pos, state.setValue(PhysicsSwitchBlock.ENABLED, false), 3);
+                    if (player != null) {
+                        player.displayClientMessage(Component.translatable(
+                                        "message.astranautics.ship.misaligned")
+                                .withStyle(ChatFormatting.YELLOW), false);
+                    }
+                    return 0;
+                }
 
                 BlockState current = serverLevel.getBlockState(pos);
                 if (current.getBlock() instanceof PhysicsSwitchBlock) {
@@ -151,13 +163,25 @@ public class PhysicsSwitchBlockEntity extends BlockEntity {
             return result.blocks();
         }
 
-        int restored = switchEntity.dissolveNow(serverLevel);
+        // A player turning the lever off asks for a disassembly, which needs the hull to be
+        // square to the grid; anything else (redstone, cleanup) always restores the blocks.
+        int restored = switchEntity.dissolveNow(serverLevel, player != null);
         if (player != null) {
-            player.displayClientMessage(restored > 0
-                    ? Component.translatable("message.astranautics.physics_switch.dissolved",
-                            restored).withStyle(ChatFormatting.GRAY)
-                    : Component.translatable("message.astranautics.physics_switch.no_ship")
-                    .withStyle(ChatFormatting.YELLOW), false);
+            if (switchEntity.lastDissolveRefused) {
+                // Put the lever back on: the hull never came apart.
+                BlockState current = serverLevel.getBlockState(pos);
+                if (current.getBlock() instanceof PhysicsSwitchBlock) {
+                    serverLevel.setBlock(pos, current.setValue(PhysicsSwitchBlock.ENABLED, true), 3);
+                }
+                player.displayClientMessage(Component.translatable(
+                        "message.astranautics.ship.misaligned").withStyle(ChatFormatting.YELLOW), false);
+            } else {
+                player.displayClientMessage(restored > 0
+                        ? Component.translatable("message.astranautics.physics_switch.dissolved",
+                                restored).withStyle(ChatFormatting.GRAY)
+                        : Component.translatable("message.astranautics.physics_switch.no_ship")
+                        .withStyle(ChatFormatting.YELLOW), false);
+            }
         }
         return restored;
     }
@@ -242,6 +266,17 @@ public class PhysicsSwitchBlockEntity extends BlockEntity {
 
     /** Dissolves the linked ship and returns how many blocks were put back. */
     public int dissolveNow(ServerLevel level) {
+        return dissolveNow(level, false);
+    }
+
+    /**
+     * Dissolves the linked ship, optionally insisting that it is square to the grid first.
+     *
+     * @param requireAlignment true for a player-initiated disassembly; false for the paths that
+     *                         must never strand blocks (switch broken, redstone off, cleanup)
+     */
+    public int dissolveNow(ServerLevel level, boolean requireAlignment) {
+        this.lastDissolveRefused = false;
         PhysicsShip ship = resolveShip(level);
         if (ship == null) {
             if (this.shipId != null) {
@@ -252,12 +287,23 @@ public class PhysicsSwitchBlockEntity extends BlockEntity {
         }
 
         int blocks = ship.getStructure() == null ? 0 : ship.getStructure().voxels().size();
+        PhysicsShip.Restore restored;
         try {
-            ship.dissolve(level);
+            restored = ship.restore(level, requireAlignment);
         } catch (Exception exception) {
             AstraNautics.LOGGER.error("[astranautics] restoring the ship at {} failed",
                     this.worldPosition, exception);
             ship.discard();
+            restored = PhysicsShip.Restore.RESTORED;
+        }
+        if (restored == PhysicsShip.Restore.MISALIGNED) {
+            this.lastDissolveRefused = true;
+            this.lastDetail = "not aligned to the block grid";
+            this.setChanged();
+            AstraNautics.LOGGER.info(
+                    "[astranautics] disassembly refused at {}: the hull is not aligned to the grid",
+                    this.worldPosition);
+            return 0;
         }
         this.shipId = null;
         this.retryCooldown = 0;

@@ -76,14 +76,23 @@ class HullGraphTest {
         assertEquals(2.0D, forward.distance(), 1.0E-9D);
     }
 
+    /**
+     * v3.27.0: the original's guide says the glued blocks "plus blocks touching along diagonal
+     * edges" become one contraption, so an edge or corner contact holds a hull together too.
+     */
     @Test
-    void onlyFacesConnect() {
-        assertTrue(HullGraph.touches(p(0, 0), p(1, 0)));
-        assertFalse(HullGraph.touches(p(0, 0), p(1, 1)), "diagonals must not weld a hull");
-        assertFalse(HullGraph.touches(new BlockPos(0, 0, 0), new BlockPos(0, 1, 1)));
+    void facesEdgesAndCornersConnect() {
+        assertTrue(HullGraph.touches(p(0, 0), p(1, 0)), "face");
+        assertTrue(HullGraph.touches(p(0, 0), p(1, 1)), "diagonal edge/corner");
+        assertTrue(HullGraph.touches(new BlockPos(0, 0, 0), new BlockPos(1, 1, 1)), "corner");
 
         Set<BlockPos> diagonal = Set.of(p(0, 0), p(1, 1));
-        assertEquals(2, HullGraph.components(diagonal, Set.of()).size());
+        assertEquals(1, HullGraph.components(diagonal, Set.of()).size());
+
+        // One block of air between two cells is still a gap: those are two pieces.
+        assertFalse(HullGraph.touches(p(0, 0), p(2, 0)));
+        assertFalse(HullGraph.touches(new BlockPos(0, 0, 0), new BlockPos(0, 2, 2)));
+        assertEquals(2, HullGraph.components(Set.of(p(0, 0), p(2, 2)), Set.of()).size());
     }
 
     @Test
