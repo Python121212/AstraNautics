@@ -128,7 +128,9 @@ public final class ShipAssembler {
 
         Set<BlockPos> found;
         try {
-            found = floodFill(level, switchPos, backPos, front, radius, maxBlocks, glue);
+            // Face contact only: glue never extends the assembled region. A build whose parts
+            // have no block between them is two bodies, each with its own physics.
+            found = floodFill(level, switchPos, backPos, front, radius, maxBlocks);
         } catch (Exception exception) {
             AstraNautics.LOGGER.error("[astranautics] scanning the structure around {} failed", switchPos, exception);
             return exception(exception);
@@ -154,7 +156,7 @@ public final class ShipAssembler {
         // structures would hand back a single body spanning a hole.
         List<Set<BlockPos>> parts;
         try {
-            parts = pieces(found, switchPos, backPos, glue.all());
+            parts = pieces(found, switchPos, backPos);
         } catch (Exception exception) {
             AstraNautics.LOGGER.error("[astranautics] splitting the structure at {} failed", switchPos, exception);
             parts = List.of(found);
@@ -173,6 +175,7 @@ public final class ShipAssembler {
 
         PhysicsShip primaryShip = null;
         Set<BlockPos> taken = new LinkedHashSet<>();
+        List<PhysicsShip> spawnedShips = new ArrayList<>();
         int spawned = 0;
 
         for (Set<BlockPos> part : parts) {
@@ -241,9 +244,30 @@ public final class ShipAssembler {
             }
 
             spawned++;
+            spawnedShips.add(ship);
             taken.addAll(part);
             if (part == primaryPart || primaryShip == null) {
                 primaryShip = ship;
+            }
+        }
+
+        // One lever pull that produced several bodies: part them slightly, so it is visible that
+        // they are separate hulls (and so they do not sit inside each other's collision boxes).
+        if (spawnedShips.size() > 1) {
+            double push = com.astranautics.config.AstraConfig.HULL_SPLIT_PUSH.get();
+            if (push > 0.0D) {
+                Vector3d centre = new Vector3d();
+                for (PhysicsShip ship : spawnedShips) {
+                    centre.add(ship.getX(), ship.getY(), ship.getZ());
+                }
+                centre.div(spawnedShips.size());
+                for (PhysicsShip ship : spawnedShips) {
+                    Vector3d away = new Vector3d(ship.getX() - centre.x, ship.getY() - centre.y,
+                            ship.getZ() - centre.z);
+                    if (away.lengthSquared() > 1.0E-6D) {
+                        ship.nudge(away.normalize().mul(push));
+                    }
+                }
             }
         }
 
@@ -292,33 +316,24 @@ public final class ShipAssembler {
             return 0;
         }
         try {
-            return floodFill(level, switchPos, backPos, front, radius, maxBlocks,
-                    GlueStore.get(level)).size();
+            return floodFill(level, switchPos, backPos, front, radius, maxBlocks).size();
         } catch (Exception exception) {
             AstraNautics.LOGGER.error("[astranautics] preview around {} failed", switchPos, exception);
             return 0;
         }
     }
 
-    /** Flood fill without glue: what a plain face-contact search would find. */
-    private static Set<BlockPos> floodFill(ServerLevel level, BlockPos switchPos, BlockPos backPos,
-                                           Direction front, int radius, int maxBlocks) {
-        return floodFill(level, switchPos, backPos, front, radius, maxBlocks, null);
-    }
-
     /**
-     * Flood fill that also follows glue.
+     * Face flood fill: the switch's back neighbour, then every block that shares a face with
+     * what is already in.
      *
-     * <p>Face contact alone would stop at a gap, so a build that is held together by glue across
-     * a hole would come out as two hulls - or, worse, the far part would not be assembled at all
-     * and would be left in the world. Every cell that joins the hull pulls its glued partners in
-     * with it, which is exactly the original rule: the glued blocks are the contraption.</p>
-     *
-     * @param glue the level's glue, or {@code null} to ignore glue
+     * <p>Glue does not extend it. A build that only holds together through glue across a hole is
+     * not one contraption: with no block between the parts, each part is assembled on its own and
+     * gets its own physics. Glue holds a <em>single</em> hull together later, when blocks are
+     * knocked out of it - and it is applied before the build becomes physical.</p>
      */
     private static Set<BlockPos> floodFill(ServerLevel level, BlockPos switchPos, BlockPos backPos,
-                                           Direction front, int radius, int maxBlocks,
-                                           GlueStore glue) {
+                                           Direction front, int radius, int maxBlocks) {
         // Every cell is looked at from up to six neighbours; a block lookup plus a collision
         // shape is not free, so each answer is remembered for this assembly only.
         Map<BlockPos, Boolean> cache = new HashMap<>();
@@ -328,44 +343,9 @@ public final class ShipAssembler {
                     && isAssemblable(level, at)
                     && !isForeignSwitch(level, at, switchPos));
         };
-        double radiusSq = (double) radius * radius;
         Set<BlockPos> found = flood(Set.of(backPos), switchPos, radius, maxBlocks, passable);
         if (found.isEmpty()) {
             return found;
-        }
-
-        // Glue bridges gaps: pull in the bonded partner of every cell that joined, then keep
-        // flooding from there until nothing new comes in.
-        if (glue != null) {
-            Set<BlockPos> frontier = new LinkedHashSet<>();
-            for (BlockPos cell : found) {
-                frontier.addAll(glue.partnersOf(cell));
-            }
-            while (!frontier.isEmpty() && found.size() < maxBlocks) {
-                Set<BlockPos> seeds = new LinkedHashSet<>();
-                for (BlockPos partner : frontier) {
-                    if (found.contains(partner) || partner.distSqr(switchPos) > radiusSq) {
-                        continue;
-                    }
-                    BlockPos key = partner.immutable();
-                    if (cache.computeIfAbsent(key, at -> behind(switchPos, front, at)
-                            && isAssemblable(level, at)
-                            && !isForeignSwitch(level, at, switchPos))) {
-                        seeds.add(key);
-                    }
-                }
-                if (seeds.isEmpty()) {
-                    break;
-                }
-                Set<BlockPos> grew = flood(seeds, switchPos, radius, maxBlocks - found.size(), passable);
-                if (!found.addAll(grew)) {
-                    break;
-                }
-                frontier = new LinkedHashSet<>();
-                for (BlockPos cell : grew) {
-                    frontier.addAll(glue.partnersOf(cell));
-                }
-            }
         }
 
         // The switch itself is part of the structure: it is detached from the world together
@@ -375,7 +355,7 @@ public final class ShipAssembler {
     }
 
     /**
-     * Splits what the fill found into one ship per connected piece.
+     * Splits what the fill found into one ship per face-connected piece.
      *
      * <p>The switch cell is <b>not</b> allowed to join pieces: a switch standing in a gap touches
      * both piles, and that must not weld them back into one body. It belongs to the piece on its
@@ -386,22 +366,14 @@ public final class ShipAssembler {
      * <p>Pure and level-free on purpose: this is the rule the screenshot case depends on.</p>
      */
     static List<Set<BlockPos>> pieces(Set<BlockPos> found, BlockPos switchPos, BlockPos backPos) {
-        return pieces(found, switchPos, backPos, List.of());
-    }
-
-    /**
-     * {@link #pieces(Set, BlockPos, BlockPos)} with glue: two parts that do not touch but are
-     * glued together are one contraption, which is the whole point of gluing a build before it is
-     * assembled.
-     */
-    static List<Set<BlockPos>> pieces(Set<BlockPos> found, BlockPos switchPos, BlockPos backPos,
-                                      java.util.Collection<HullGraph.Bond> bonds) {
         Set<BlockPos> cells = new LinkedHashSet<>(found);
         cells.remove(switchPos);
 
+        // Face contact decides what is one body. Glue is not consulted here: two parts with no
+        // block between them are two ships even if they are glued together.
         List<Set<BlockPos>> parts = new ArrayList<>();
         if (!cells.isEmpty()) {
-            parts.addAll(HullGraph.components(cells, bonds));
+            parts.addAll(HullGraph.components(cells, List.of()));
         }
         if (!found.contains(switchPos)) {
             return parts;
@@ -452,7 +424,7 @@ public final class ShipAssembler {
      * rule can be unit tested.
      *
      * <p>Only blocks that share a face join. Anything with no block between it and the build is a
-     * separate contraption with its own physics; glue is what bridges a gap.</p>
+     * separate contraption with its own physics.</p>
      *
      * <p>The seeds are <em>not</em> checked with {@code passable}: a caller that only knows the
      * back neighbour has already established that it is part of the hull.</p>

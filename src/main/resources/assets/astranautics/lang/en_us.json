@@ -125,5 +125,6 @@
   "message.astranautics.reason.no_back": "Nothing on the back of the switch (the lever face is the front; the back is the face it was placed against)",
   "ponder.astranautics.physics_switch.title.2": "Only the back side becomes physical",
   "ponder.astranautics.physics_switch.body.2": "The lever face is the **front**; the face it was placed against is the **back**. Only blocks on the **back side (and the switch's own layer)** are assembled, and **parts that are not connected become separate bodies** - the switch itself never bridges two piles.",
-  "message.astranautics.ship.misaligned": "Physics OFF failed: the hull is not aligned to the block grid. Level it and line it up with the blocks, then try again."
+  "message.astranautics.ship.misaligned": "Physics OFF failed: the hull is not aligned to the block grid. Level it and line it up with the blocks, then try again.",
+  "message.astranautics.physics_switch.assembled_pieces": "Physics ON - %s block(s) in %s separate bodies (no block between them, so each has its own physics)"
 }

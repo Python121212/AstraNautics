@@ -137,6 +137,7 @@ public final class AstraCommands {
             }
             nearby++;
             List<Set<BlockPos>> parts = ship.connectedPieces();
+            List<Set<BlockPos>> faces = ship.connectedPieces(true);
             int blocks = ship.getStructure() == null ? 0 : ship.getStructure().voxels().size();
             String sizes = parts.stream()
                     .mapToInt(part -> part.size())
@@ -149,6 +150,7 @@ public final class AstraCommands {
             lines.add(Component.literal("  #" + ship.getId() + " " + ship.blockPosition().toShortString()
                     + " blocks=" + blocks
                     + " pieces=" + parts.size() + " [" + sizes + "]"
+                    + " faces=" + faces.size()
                     + " glue=" + ship.glueBonds().size()
                     + " aligned=" + (ship.canRestoreToGrid() ? "yes" : "no")).withStyle(colour));
         }
@@ -156,9 +158,11 @@ public final class AstraCommands {
         if (nearby == 0) {
             lines.add(Component.literal("  64 ブロック以内に剛体がありません").withStyle(ChatFormatting.RED));
         }
-        lines.add(Component.literal("pieces=1 ならブロックはつながったまま、2 以上なら次の tick で分割されます"
-                + "（面・辺・角の接触と接着ボンドを接続として数えます）")
+        lines.add(Component.literal("faces=1 は「面でつながっている」＝組み立てでも 1 体。"
+                + "2 以上なら /astranautics resplit でその場で分割できます")
                 .withStyle(ChatFormatting.GRAY));
+        lines.add(Component.literal("pieces= は接着も含めた数（次の tick の分割判定）。"
+                + "faces= は面だけの数（組み立ての判定）").withStyle(ChatFormatting.GRAY));
         lines.add(Component.literal("aligned=no の剛体は、ブロックのグリッドに揃っていないので分解できません"
                 + "（本家と同じく失敗します）").withStyle(ChatFormatting.GRAY));
 
@@ -189,7 +193,9 @@ public final class AstraCommands {
                 continue;
             }
             checked++;
-            if (ship.connectedPieces().size() > 1 && ship.splitIfDisconnected(level)) {
+            // Face contact only: a hull that is only held together by glue across a hole counts as
+            // several pieces here, which is the rule the assembler uses.
+            if (ship.connectedPieces(true).size() > 1 && ship.splitIfDisconnected(level, true)) {
                 split++;
             }
         }

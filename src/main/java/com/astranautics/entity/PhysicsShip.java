@@ -2017,20 +2017,36 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
      * player what the physics sees). Cheap enough to call on demand: it is one flood fill.</p>
      */
     public List<Set<BlockPos>> connectedPieces() {
+        return this.connectedPieces(false);
+    }
+
+    /**
+     * @param ignoreGlue true to count face contact only. That is the rule the assembler uses, so
+     *                   a structure that only holds together through glue across a hole shows up
+     *                   as several pieces - which is what {@code /astranautics resplit} splits.
+     */
+    public List<Set<BlockPos>> connectedPieces(boolean ignoreGlue) {
         ShipStructure current = this.structure;
         if (current == null) {
             return List.of();
         }
-        return HullGraph.components(current.voxels().keySet(), this.glue);
+        return HullGraph.components(current.voxels().keySet(),
+                ignoreGlue ? List.of() : this.glue);
     }
 
     /** Splits the hull now if its voxels are no longer one connected piece. */
     public boolean splitIfDisconnected(ServerLevel level) {
+        return this.splitIfDisconnected(level, false);
+    }
+
+    /** @param ignoreGlue true to split on face contact alone (see {@link #connectedPieces(boolean)}) */
+    public boolean splitIfDisconnected(ServerLevel level, boolean ignoreGlue) {
         ShipStructure current = this.structure;
         if (current == null) {
             return false;
         }
-        List<Set<BlockPos>> pieces = HullGraph.components(current.voxels().keySet(), this.glue);
+        List<Set<BlockPos>> pieces = HullGraph.components(current.voxels().keySet(),
+                ignoreGlue ? List.of() : this.glue);
         if (pieces.size() <= 1) {
             return false;
         }
@@ -2068,6 +2084,15 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
     /** Raw synced glue string; the client renderer decodes it once per hull and frame. */
     public String entityDataGlue() {
         return this.entityData.get(DATA_GLUE);
+    }
+
+    /**
+     * Adds a velocity to this hull and wakes it. Used to nudge the pieces of one assembly apart,
+     * so a hull that came out as two bodies does not look like one.
+     */
+    public void nudge(Vector3d delta) {
+        this.body.linearVelocity.add(delta);
+        this.wake();
     }
 
     /** True when this hull has a block at that local cell. */

@@ -561,3 +561,32 @@ F    = q·liftGain·2s√(1−s²)·n_perp − q·dragGain·(0.08+s²)·v̂
 * `HullGraphTest.onlyFacesConnect` / `ShipAssemblerTest.aDiagonalContactDoesNotJoinTheFill`
   （斜めだけの接触は別の剛体）と `aOneBlockGapBreaksTheFill`（隙間は当然別）
 * `/astranautics pieces` の `pieces=2` と `/astranautics resplit` の分割数で実機確認できます
+
+---
+
+## 14. v3.29.0 で直したこと（グルーは組み立てで溶接しない）
+
+### 14.1 何が起きていたか
+
+* 2 つの構造のあいだに**ブロックが無い**のに、以前に塗った**グルーが橋渡し**して 1 体に組み上がって
+  いました（`ShipAssembler` の flood fill がボンドの相手まで引き込み、ピース分けも
+  `HullGraph.components(cells, bonds)` でボンドを連結として数えていた）。
+* 複数ピースになったときのチャット文言 **`message.astranautics.physics_switch.assembled_pieces`
+  が lang に無く、キーがそのまま表示されていた**（＝何体になったか分からなかった）。
+
+### 14.2 変更
+
+* `ShipAssembler`: flood fill と `pieces` から**グルーを外しました**（面のみ）。
+  2 つの構造は、グルーの有無にかかわらず**別々の剛体**として組み上がります。
+* 同じピースに収まるグルーだけが船へ移動。**ピースをまたぐボンドはワールドに残す**
+  （溶接はしないが、分解して置き直したときに消えない）。
+* 1 回の組み立てで複数の剛体ができたら、`hull.splitPush` で**少し離す**（1 体に見えない）。
+* `/astranautics resplit` は**面のみ**で再分割（グルー越しに繋がっただけの剛体も分かれる）。
+  `/astranautics pieces` に `faces=`（面だけの数）を追加。
+* lang に `assembled_pieces`（en / ja）を追加。文言は
+  「物理演算 ON — N ブロックを M 個の剛体にしました（間にブロックがないので1つずつ別々に計算されます）」。
+
+### 14.3 検証
+
+* `ShipAssemblerTest.glueDoesNotWeldTwoPilesIntoOneShip`（グルーがあっても 2 体）
+* `/astranautics pieces` の `faces=2`、`/astranautics resplit` の分割数
