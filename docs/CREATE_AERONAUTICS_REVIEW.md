@@ -679,3 +679,19 @@ Create 0.5.x の Super Glue は**範囲指定**です。**始点**と**終点**�
 * `GlueRangeTest`（箱全体・端から届く範囲・箱外は塗らない・空気は塗らない・体積上限）
 * `DissolvePlacementTest`（障害物なし・草 1 つ・最小リフト・降参・空）
 * `GlueBrushTest` は削除（ブラシ自体が無くなったため）
+
+## 17. v3.32.0 追加: 2 つのモードをスニーク＋右クリックで切り替え
+
+16 節の範囲指定だけだと「毎回 2 点を指定するのが重い」場面が残るため、v3.30.0 のブラシも
+**モードとして**残しました。既定は**本家準拠の範囲指定**です。
+
+* `GlueItem`: `MODE_RANGE`（既定）/ `MODE_BRUSH`。モードは**アイテムの NBT**（`GlueMode`）に
+  保存されるので、持ち替えても道具と一緒に移動します。`useOn` / `handle` の両方がモードで分岐し、
+  ブラシは 1 クリック＝`GlueBrush.patch`、範囲は 2 クリック＝`GlueRange.resolve`。
+* `GlueModeScreen`（新規・クライアント）: スニーク＋右クリックで開く 2 択の画面。
+  `PhysicsNetwork.SetGlueMode`（C2S）で選んだ値を送り、サーバーが手持ちのスタックへ書き込んで
+  `inventoryMenu.broadcastChanges()` で返します。
+* `GlueHighlighter`: ブラシモードでは**これから塗るパッチ**（サーバーと同じ `GlueBrush.patch`）、
+  範囲モードでは**始点＋箱**を描き分けます。
+* 撤去はどちらのモードでも**左クリック**（`GlueMaintenance.onLeftClickBlock`、耐久は消費しない）。
+* `GlueBrush` / `GlueBrushTest` は 16 節で削除しましたが、ブラシモードのために復活させています。

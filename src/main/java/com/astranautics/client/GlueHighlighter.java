@@ -2,7 +2,9 @@ package com.astranautics.client;
 
 import com.astranautics.AstraNautics;
 import com.astranautics.entity.PhysicsShip;
+import com.astranautics.item.GlueItem;
 import com.astranautics.item.ModItems;
+import com.astranautics.physics.GlueBrush;
 import com.astranautics.physics.GlueCodec;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -12,6 +14,7 @@ import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
@@ -67,10 +70,12 @@ public final class GlueHighlighter {
         }
         ItemStack main = minecraft.player.getMainHandItem();
         ItemStack off = minecraft.player.getOffhandItem();
-        boolean holding = main.is(ModItems.GLUE.get()) || off.is(ModItems.GLUE.get());
-        if (!holding) {
+        ItemStack glue = main.is(ModItems.GLUE.get()) ? main
+                : off.is(ModItems.GLUE.get()) ? off : ItemStack.EMPTY;
+        if (glue.isEmpty()) {
             return;
         }
+        int mode = GlueItem.modeOf(glue);
 
         Camera camera = event.getCamera();
         Vec3 eye = camera.getPosition();
@@ -84,16 +89,22 @@ public final class GlueHighlighter {
         // What the crosshair is on: a hull cell or an ordinary block.
         int hoveredShip = -1;
         BlockPos hoveredCell = null;
+        Direction hoveredFace = null;
         if (minecraft.hitResult instanceof EntityHitResult entityHit
                 && entityHit.getEntity() instanceof PhysicsShip ship) {
             BlockPos cell = ship.raycastCell(minecraft.player.getEyePosition(), minecraft.player.getLookAngle());
             if (cell != null) {
                 hoveredShip = ship.getId();
                 hoveredCell = cell;
+                hoveredFace = ship.raycastFace(minecraft.player.getEyePosition(),
+                        minecraft.player.getLookAngle());
             }
         }
-        BlockPos hoveredBlock = minecraft.hitResult instanceof BlockHitResult blockHit
-                ? blockHit.getBlockPos() : null;
+        BlockPos hoveredBlock = null;
+        if (minecraft.hitResult instanceof BlockHitResult blockHit) {
+            hoveredBlock = blockHit.getBlockPos();
+            hoveredFace = blockHit.getDirection();
+        }
 
         MultiBufferSource.BufferSource buffers = minecraft.renderBuffers().bufferSource();
         VertexConsumer lines = buffers.getBuffer(RenderType.LINES);
@@ -111,9 +122,19 @@ public final class GlueHighlighter {
             boxWorld(lines, pose, cell, CELL_R, CELL_G, CELL_B, CELL_A);
         }
 
+        // Brush mode: the patch the click would paint, from the same function the server runs.
+        BlockPos start = mode == GlueItem.MODE_RANGE ? ClientGlueSelection.start() : null;
+        if (mode == GlueItem.MODE_BRUSH && hoveredBlock != null && hoveredFace != null) {
+            for (BlockPos cell : GlueBrush.patch(hoveredBlock, hoveredFace, GlueBrush.RADIUS,
+                    GlueBrush.MAX_CELLS, at -> !minecraft.level.getBlockState(at).isAir())) {
+                if (!ClientGlueData.isGlued(cell)) {
+                    boxWorld(lines, pose, cell, PREVIEW_R, PREVIEW_G, PREVIEW_B, PREVIEW_A);
+                }
+            }
+        }
+
         // The range being marked: the start click, and the box it would make with the block
         // under the crosshair - exactly what the server will glue on the second click.
-        BlockPos start = ClientGlueSelection.start();
         boolean hullRange = start != null && !ClientGlueSelection.isWorldSelection();
         if (start != null && !hullRange) {
             boxWorld(lines, pose, start, HOT_R, HOT_G, HOT_B, HOT_A);
@@ -133,6 +154,15 @@ public final class GlueHighlighter {
             }
             if (ship.getId() == hoveredShip && hoveredCell != null) {
                 box(lines, pose, ship, hoveredCell, center, HOT_R, HOT_G, HOT_B, HOT_A);
+                if (mode == GlueItem.MODE_BRUSH && hoveredFace != null) {
+                    for (BlockPos cell : GlueBrush.patch(hoveredCell, hoveredFace, GlueBrush.RADIUS,
+                            GlueBrush.MAX_CELLS, ship::hasCell)) {
+                        if (!ship.isGlued(cell)) {
+                            box(lines, pose, ship, cell, center, PREVIEW_R, PREVIEW_G, PREVIEW_B,
+                                    PREVIEW_A);
+                        }
+                    }
+                }
             }
             // The range being marked on this hull, in the hull's own frame.
             if (start != null && ClientGlueSelection.owner() == ship.getId()) {

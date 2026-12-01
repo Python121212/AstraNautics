@@ -966,7 +966,14 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             // structure, and the change goes back as a packet.
             VoxelHit clientHit = this.raycastHull(player.getEyePosition(), player.getLookAngle());
             ItemStack heldClient = player.getItemInHand(hand);
-            if (clientHit != null && !heldClient.isEmpty() && heldClient.is(ModItems.GLUE.get())) {
+            if (player.isShiftKeyDown() && !heldClient.isEmpty() && heldClient.is(ModItems.GLUE.get())) {
+                // Sneak + right-click with glue: the mode picker.
+                net.minecraftforge.fml.DistExecutor.unsafeRunWhenOn(
+                        net.minecraftforge.api.distmarker.Dist.CLIENT,
+                        () -> () -> com.astranautics.client.GlueModeScreen.open(
+                                GlueItem.modeOf(heldClient)));
+            } else if (clientHit != null && !heldClient.isEmpty() && heldClient.is(ModItems.GLUE.get())
+                    && GlueItem.modeOf(heldClient) == GlueItem.MODE_RANGE) {
                 // Mirror the half-made glue range so the marker can draw the box.
                 BlockPos cell = clientHit.cell();
                 net.minecraftforge.fml.DistExecutor.unsafeRunWhenOn(

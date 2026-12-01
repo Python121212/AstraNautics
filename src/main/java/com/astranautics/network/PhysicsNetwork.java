@@ -55,6 +55,11 @@ public final class PhysicsNetwork {
                 .decoder(GlueSync::decode)
                 .consumerMainThread(GlueSync::handle)
                 .add();
+        CHANNEL.messageBuilder(SetGlueMode.class, id++, NetworkDirection.PLAY_TO_SERVER)
+                .encoder(SetGlueMode::encode)
+                .decoder(SetGlueMode::decode)
+                .consumerMainThread(SetGlueMode::handle)
+                .add();
         CHANNEL.messageBuilder(MineState.class, id++, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(MineState::encode)
                 .decoder(MineState::decode)
@@ -108,6 +113,43 @@ public final class PhysicsNetwork {
                         && ship.distanceToSqr(player) < 64.0D) {
                     ship.setRotatorAngle(this.cell, this.degrees);
                 }
+            }
+            context.setPacketHandled(true);
+        }
+    }
+
+    /**
+     * Client -&gt; server: the glue should paint as a two-click range or as a one-click brush.
+     *
+     * <p>The choice is written onto the held stack, so it travels with the tool and the client can
+     * draw the right preview without asking again.</p>
+     */
+    public record SetGlueMode(int mode) {
+        public void encode(FriendlyByteBuf buffer) {
+            buffer.writeVarInt(this.mode);
+        }
+
+        public static SetGlueMode decode(FriendlyByteBuf buffer) {
+            return new SetGlueMode(buffer.readVarInt());
+        }
+
+        public void handle(Supplier<NetworkEvent.Context> supplier) {
+            NetworkEvent.Context context = supplier.get();
+            ServerPlayer player = context.getSender();
+            if (player != null) {
+                int mode = this.mode == com.astranautics.item.GlueItem.MODE_BRUSH
+                        ? com.astranautics.item.GlueItem.MODE_BRUSH
+                        : com.astranautics.item.GlueItem.MODE_RANGE;
+                for (net.minecraft.world.InteractionHand hand : net.minecraft.world.InteractionHand.values()) {
+                    net.minecraft.world.item.ItemStack stack = player.getItemInHand(hand);
+                    if (stack.is(com.astranautics.item.ModItems.GLUE.get())) {
+                        com.astranautics.item.GlueItem.setMode(stack, mode);
+                    }
+                }
+                // The NBT changed on the server: push the stacks back so the client sees the mode.
+                player.inventoryMenu.broadcastChanges();
+                player.containerMenu.broadcastChanges();
+                com.astranautics.item.GlueItem.clearSelections();
             }
             context.setPacketHandled(true);
         }

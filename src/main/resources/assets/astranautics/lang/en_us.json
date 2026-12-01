@@ -131,5 +131,11 @@
   "message.astranautics.glue.erased": "Scraped glue off %s blocks",
   "message.astranautics.glue.start": "Range start: (%s, %s, %s) - right-click the other end",
   "message.astranautics.glue.glued": "Glued %s blocks (%s in the range)",
-  "message.astranautics.glue.too_big": "That range is too big (at most %s blocks)"
+  "message.astranautics.glue.too_big": "That range is too big (at most %s blocks)",
+  "screen.astranautics.glue_mode": "Glue mode",
+  "screen.astranautics.glue_mode.range": "Range (original)",
+  "screen.astranautics.glue_mode.range.desc": "Two clicks mark a box; what reaches an end is glued",
+  "screen.astranautics.glue_mode.brush": "Brush",
+  "screen.astranautics.glue_mode.brush.desc": "One click paints the blocks that touch it",
+  "screen.astranautics.glue_mode.hint": "Sneak + right-click to change - left-click a glued block to remove"
 }
