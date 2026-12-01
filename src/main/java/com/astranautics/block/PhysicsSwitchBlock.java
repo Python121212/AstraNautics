@@ -28,7 +28,6 @@ import net.minecraft.world.level.block.state.properties.BooleanProperty;
 import net.minecraft.world.level.block.state.properties.DirectionProperty;
 import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.phys.HitResult;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -74,16 +73,12 @@ public class PhysicsSwitchBlock extends BaseEntityBlock {
      * <p>{@link BlockPlaceContext#getClickedFace()} is the face of the block that was clicked,
      * i.e. the face pointing at the player, which is exactly the side the lever has to face: the
      * switch is placed on that side, so the face it was placed against (the hull) ends up as its
-     * back. Placing it against air has no clicked face, so the player's own side is used
-     * instead.</p>
+     * back. That is the whole rule - no inversion - and it is why a switch placed on a deck
+     * assembles the deck and not the air in front of the lever.</p>
      */
     @Override
     public BlockState getStateForPlacement(BlockPlaceContext context) {
-        BlockHitResult hit = context.getHitResult();
-        Direction front = hit.getType() == HitResult.Type.MISS
-                ? context.getNearestLookingDirection().getOpposite()
-                : hit.getDirection();
-        return this.defaultBlockState().setValue(FACING, front);
+        return this.defaultBlockState().setValue(FACING, context.getClickedFace());
     }
 
     /** The face the hull hangs on: the opposite of the lever face. */
