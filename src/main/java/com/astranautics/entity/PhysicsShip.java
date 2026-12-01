@@ -730,9 +730,9 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             // shows it again at the right place).
             GlueStore store = GlueStore.get(level);
             for (BlockPos cell : this.glue) {
-                BlockPos world = placement.get(cell);
-                if (world != null) {
-                    store.add(world);
+                BlockPos placed = placement.get(cell);
+                if (placed != null) {
+                    store.add(placed);
                 }
             }
             this.glue.clear();
