@@ -129,8 +129,9 @@ public class GlueItem extends Item {
             return InteractionResult.PASS;
         }
         BlockPos cell = hit.immutable();
+        // The hull's own set: the click grows it in place, then the hull syncs it.
         return click(level, player, stack, ship.getId(), cell, null,
-                ship::getGlue, ship::markGlueDirty);
+                ship.getGlue(), ship::markGlueDirty);
     }
 
     /**
