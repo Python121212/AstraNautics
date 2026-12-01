@@ -4,6 +4,7 @@ import com.astranautics.AstraNautics;
 import com.astranautics.block.PhysicsSwitchBlock;
 import com.astranautics.entity.ModEntities;
 import com.astranautics.entity.PhysicsShip;
+import com.astranautics.physics.HullGraph;
 import com.astranautics.physics.ShipStructure;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -20,9 +21,12 @@ import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3d;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -65,7 +69,13 @@ public final class ShipAssembler {
      * @param arg extra number for the message (the search radius for {@link Reason#EMPTY})
      * @param detail English debug text for the log / status line
      */
-    public record Result(@Nullable PhysicsShip ship, int blocks, Reason reason, int arg, String detail) {
+    public record Result(@Nullable PhysicsShip ship, int blocks, Reason reason, int arg, String detail,
+                         int pieces) {
+        /** Single-piece result. */
+        public Result(@Nullable PhysicsShip ship, int blocks, Reason reason, int arg, String detail) {
+            this(ship, blocks, reason, arg, detail, 1);
+        }
+
         public boolean ok() {
             return this.ship != null;
         }
@@ -73,8 +83,12 @@ public final class ShipAssembler {
         public Component message() {
             MutableComponent text = switch (this.reason) {
                 case NONE -> Component.translatable("message.astranautics.reason.none");
-                case OK -> Component.translatable(
-                        "message.astranautics.physics_switch.assembled", this.blocks);
+                case OK -> this.pieces > 1
+                        ? Component.translatable(
+                                "message.astranautics.physics_switch.assembled_pieces",
+                                this.blocks, this.pieces)
+                        : Component.translatable(
+                                "message.astranautics.physics_switch.assembled", this.blocks);
                 case EMPTY -> Component.translatable("message.astranautics.reason.empty", this.arg);
                 case NO_BACK -> Component.translatable("message.astranautics.reason.no_back");
                 case NO_ENTITY -> Component.translatable("message.astranautics.reason.no_entity");
@@ -128,72 +142,110 @@ public final class ShipAssembler {
             minY = Math.min(minY, pos.getY());
             minZ = Math.min(minZ, pos.getZ());
         }
-        BlockPos corner = new BlockPos(minX, minY, minZ);
+        final BlockPos corner = new BlockPos(minX, minY, minZ);
 
-        Map<BlockPos, BlockState> localVoxels = new LinkedHashMap<>();
-        Map<BlockPos, CompoundTag> blockEntityData = new LinkedHashMap<>();
-        for (BlockPos pos : found) {
-            BlockPos local = pos.subtract(corner);
-            localVoxels.put(local, level.getBlockState(pos));
+        // Two piles of blocks are two ships, even when the switch is what joined them: the same
+        // rule the split-on-damage path uses. Without this, a switch standing between two
+        // structures would hand back a single body spanning a hole.
+        List<Set<BlockPos>> parts;
+        try {
+            parts = pieces(found, switchPos, backPos);
+        } catch (Exception exception) {
+            AstraNautics.LOGGER.error("[astranautics] splitting the structure at {} failed", switchPos, exception);
+            parts = List.of(found);
+        }
+        Set<BlockPos> primaryPart = parts.stream()
+                .filter(part -> part.contains(switchPos))
+                .findFirst().orElse(parts.get(0));
 
-            // Chests / signs / machines keep their contents while the hull is physical.
-            BlockEntity blockEntity = level.getBlockEntity(pos);
-            if (blockEntity != null && !(blockEntity instanceof PhysicsSwitchBlockEntity)) {
-                CompoundTag data = blockEntity.saveWithoutMetadata();
-                if (!data.isEmpty()) {
-                    blockEntityData.put(local, data);
+        PhysicsShip primaryShip = null;
+        Set<BlockPos> taken = new LinkedHashSet<>();
+        int spawned = 0;
+
+        for (Set<BlockPos> part : parts) {
+            Map<BlockPos, BlockState> localVoxels = new LinkedHashMap<>();
+            Map<BlockPos, CompoundTag> blockEntityData = new LinkedHashMap<>();
+            for (BlockPos pos : part) {
+                BlockPos local = pos.subtract(corner);
+                localVoxels.put(local, level.getBlockState(pos));
+
+                // Chests / signs / machines keep their contents while the hull is physical.
+                // One block from another mod that refuses to serialise must not abort the whole
+                // assembly, so its data is dropped and everything else still goes.
+                BlockEntity blockEntity = level.getBlockEntity(pos);
+                if (blockEntity != null && !(blockEntity instanceof PhysicsSwitchBlockEntity)) {
+                    try {
+                        CompoundTag data = blockEntity.saveWithoutMetadata();
+                        if (!data.isEmpty()) {
+                            blockEntityData.put(local, data);
+                        }
+                    } catch (Exception exception) {
+                        AstraNautics.LOGGER.warn("[astranautics] could not save the block entity at {} ({})",
+                                pos, blockEntity.getClass().getName(), exception);
+                    }
                 }
             }
-        }
 
-        ShipStructure structure;
-        PhysicsShip ship;
-        Vector3d worldCenter;
-        try {
-            structure = ShipStructure.of(localVoxels);
-            Vector3d centerOfMass = structure.getCenterOfMass();
-            worldCenter = new Vector3d(
-                    corner.getX() + centerOfMass.x,
-                    corner.getY() + centerOfMass.y,
-                    corner.getZ() + centerOfMass.z);
+            PhysicsShip ship;
+            try {
+                ShipStructure structure = ShipStructure.of(localVoxels);
+                Vector3d centerOfMass = structure.getCenterOfMass();
+                Vector3d worldCenter = new Vector3d(
+                        corner.getX() + centerOfMass.x,
+                        corner.getY() + centerOfMass.y,
+                        corner.getZ() + centerOfMass.z);
 
-            ship = ModEntities.PHYSICS_SHIP.get().create(level);
-            if (ship == null) {
-                return new Result(null, found.size(), Reason.NO_ENTITY, 0,
-                        "the physics_ship entity type is missing");
+                ship = ModEntities.PHYSICS_SHIP.get().create(level);
+                if (ship == null) {
+                    return new Result(null, found.size(), Reason.NO_ENTITY, 0,
+                            "the physics_ship entity type is missing", parts.size());
+                }
+                ship.initialise(structure, worldCenter);
+                ship.setBlockEntityData(blockEntityData);
+            } catch (Exception exception) {
+                // Never let a broken structure take the server thread down with it.
+                AstraNautics.LOGGER.error("[astranautics] building the ship entity around {} failed",
+                        switchPos, exception);
+                continue;
             }
-            ship.initialise(structure, worldCenter);
-            ship.setBlockEntityData(blockEntityData);
-        } catch (Exception exception) {
-            // Never let a broken structure take the server thread down with it.
-            AstraNautics.LOGGER.error("[astranautics] building the ship entity around {} failed", switchPos, exception);
-            return exception(exception);
-        }
 
-        try {
-            if (!level.addFreshEntity(ship)) {
-                return new Result(null, found.size(), Reason.SPAWN_REFUSED, 0,
-                        "the server refused to spawn the ship entity");
+            try {
+                if (!level.addFreshEntity(ship)) {
+                    continue;
+                }
+            } catch (Exception exception) {
+                AstraNautics.LOGGER.error("[astranautics] spawning the ship around {} failed",
+                        switchPos, exception);
+                continue;
             }
-        } catch (Exception exception) {
-            AstraNautics.LOGGER.error("[astranautics] spawning the ship around {} failed", switchPos, exception);
-            return exception(exception);
+
+            spawned++;
+            taken.addAll(part);
+            if (part == primaryPart || primaryShip == null) {
+                primaryShip = ship;
+            }
         }
 
-        // Remove the source blocks only after the entity exists. The switch goes last:
-        // removing the block that owns the block entity we are ticking is the least
-        // invasive when it happens at the very end of the call.
-        for (BlockPos pos : found) {
+        if (spawned == 0 || primaryShip == null) {
+            return new Result(null, found.size(), Reason.SPAWN_REFUSED, 0,
+                    "the server refused to spawn the ship entity", parts.size());
+        }
+
+        // Remove the source blocks only after the entities exist, and only the blocks that
+        // actually became a ship. The switch goes last: removing the block that owns the block
+        // entity we are ticking is the least invasive when it happens at the very end.
+        for (BlockPos pos : taken) {
             if (!pos.equals(switchPos)) {
                 level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2 | 16);
             }
         }
-        if (found.contains(switchPos)) {
+        if (taken.contains(switchPos)) {
             level.setBlock(switchPos, Blocks.AIR.defaultBlockState(), 2 | 16);
         }
 
-        return new Result(ship, found.size(), Reason.OK, found.size(),
-                found.size() + " blocks assembled");
+        String detail = taken.size() + " blocks assembled"
+                + (spawned > 1 ? " in " + spawned + " pieces" : "");
+        return new Result(primaryShip, taken.size(), Reason.OK, taken.size(), detail, spawned);
     }
 
     private static Result exception(Exception exception) {
@@ -224,10 +276,15 @@ public final class ShipAssembler {
 
     private static Set<BlockPos> floodFill(ServerLevel level, BlockPos switchPos, BlockPos backPos,
                                            Direction front, int radius, int maxBlocks) {
-        Set<BlockPos> found = flood(Set.of(backPos), switchPos, radius, maxBlocks,
-                pos -> behind(switchPos, front, pos)
-                        && isAssemblable(level, pos)
-                        && !isForeignSwitch(level, pos, switchPos));
+        // Every cell is looked at from up to six neighbours; a block lookup plus a collision
+        // shape is not free, so each answer is remembered for this assembly only.
+        Map<BlockPos, Boolean> cache = new HashMap<>();
+        Set<BlockPos> found = flood(Set.of(backPos), switchPos, radius, maxBlocks, pos -> {
+            BlockPos key = pos.immutable();
+            return cache.computeIfAbsent(key, at -> behind(switchPos, front, at)
+                    && isAssemblable(level, at)
+                    && !isForeignSwitch(level, at, switchPos));
+        });
         if (found.isEmpty()) {
             return found;
         }
@@ -235,6 +292,46 @@ public final class ShipAssembler {
         // with the blocks, so nothing is left floating behind.
         found.add(switchPos);
         return found;
+    }
+
+    /**
+     * Splits what the fill found into one ship per connected piece.
+     *
+     * <p>The switch cell is <b>not</b> allowed to join pieces: a switch standing in a gap touches
+     * both piles, and that must not weld them back into one body. It belongs to the piece on its
+     * back side (or the biggest piece when the back neighbour was not part of the hull), which is
+     * also the piece that keeps the switch after assembly - the switch is inside the hull, so it
+     * travels with it.</p>
+     *
+     * <p>Pure and level-free on purpose: this is the rule the screenshot case depends on.</p>
+     */
+    static List<Set<BlockPos>> pieces(Set<BlockPos> found, BlockPos switchPos, BlockPos backPos) {
+        Set<BlockPos> cells = new LinkedHashSet<>(found);
+        cells.remove(switchPos);
+
+        List<Set<BlockPos>> parts = new ArrayList<>();
+        if (!cells.isEmpty()) {
+            parts.addAll(HullGraph.components(cells, List.of()));
+        }
+        if (!found.contains(switchPos)) {
+            return parts;
+        }
+
+        Set<BlockPos> owner = null;
+        for (Set<BlockPos> part : parts) {
+            if (part.contains(backPos)) {
+                owner = part;
+                break;
+            }
+        }
+        if (owner == null) {
+            if (parts.isEmpty()) {
+                parts.add(new LinkedHashSet<>());
+            }
+            owner = parts.get(0);
+        }
+        owner.add(switchPos);
+        return parts;
     }
 
     /**

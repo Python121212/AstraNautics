@@ -1,10 +1,12 @@
 package com.astranautics.block.entity;
 
+import com.astranautics.physics.HullGraph;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -130,6 +132,50 @@ class ShipAssemblerTest {
     @Test
     void anEmptySeedFindsNothing() {
         assertEquals(0, ShipAssembler.flood(Set.of(), p(0, 0, 0), 8, 64, pos -> true).size());
+    }
+
+    /**
+     * The screenshot case: two piles with a hole between them. The switch in the gap touches both,
+     * yet assembling must give two bodies - the switch is not allowed to weld them together.
+     */
+    @Test
+    void twoPilesWithAGapBecomeTwoShips() {
+        BlockPos own = p(0, 0, 2);                  // the switch sits in the gap, touching both
+        Set<BlockPos> world = box(-3, 0, 2, -1, 1, 4);   // left pile, 3x2x3 = 18
+        world.addAll(box(1, 0, 2, 3, 1, 4));             // right pile, one block of air between
+        world.add(own);
+        Set<BlockPos> found = ShipAssembler.flood(Set.of(p(-1, 0, 2)), own, 16, 256,
+                pos -> ShipAssembler.behind(own, Direction.NORTH, pos) && world.contains(pos));
+        found.add(own);
+        assertEquals(world.size(), found.size(), "the fill does reach both piles");
+
+        List<Set<BlockPos>> parts = ShipAssembler.pieces(found, own, p(0, 0, 3));
+
+        assertEquals(2, parts.size(), "two piles are two ships");
+        Set<BlockPos> withSwitch = parts.stream()
+                .filter(part -> part.contains(own)).findFirst().orElseThrow();
+        assertEquals(19, withSwitch.size(), "the pile the switch touches, plus the switch");
+        assertEquals(18, parts.stream()
+                .filter(part -> !part.contains(own)).findFirst().orElseThrow().size());
+    }
+
+    @Test
+    void aSinglePileStaysOneShip() {
+        BlockPos own = p(0, 0, 0);
+        Set<BlockPos> world = box(-1, 0, 1, 1, 1, 3);
+        world.add(own);
+        Set<BlockPos> found = ShipAssembler.flood(Set.of(p(0, 0, 1)), own, 16, 256,
+                pos -> ShipAssembler.behind(own, Direction.NORTH, pos) && world.contains(pos));
+        found.add(own);
+        assertEquals(1, ShipAssembler.pieces(found, own, p(0, 0, 1)).size());
+    }
+
+    @Test
+    void aLoneSwitchIsItsOwnShip() {
+        BlockPos own = p(0, 0, 0);
+        List<Set<BlockPos>> parts = ShipAssembler.pieces(Set.of(own), own, p(0, 0, 1));
+        assertEquals(1, parts.size());
+        assertEquals(Set.of(own), parts.get(0));
     }
 
     @Test

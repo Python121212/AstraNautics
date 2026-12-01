@@ -124,5 +124,5 @@
   "ponder.astranautics.glue.body.1": "Click two cells with glue and the pair stays fixed. Even with every block between them gone it is still one ship. Sneak + click removes it (up to 4 blocks apart).",
   "message.astranautics.reason.no_back": "Nothing on the back of the switch (the lever face is the front; the back is the face it was placed against)",
   "ponder.astranautics.physics_switch.title.2": "Only the back side becomes physical",
-  "ponder.astranautics.physics_switch.body.2": "The lever face is the **front**; the face it was placed against is the **back**. Only blocks connected to the **back** are assembled, and the flood stops at another switch - so two structures side by side become two separate ships."
+  "ponder.astranautics.physics_switch.body.2": "The lever face is the **front**; the face it was placed against is the **back**. Only blocks on the **back side (and the switch's own layer)** are assembled, and **parts that are not connected become separate bodies** - the switch itself never bridges two piles."
 }

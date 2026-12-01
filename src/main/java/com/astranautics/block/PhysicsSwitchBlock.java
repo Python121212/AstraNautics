@@ -28,6 +28,7 @@ import net.minecraft.world.level.block.state.properties.BooleanProperty;
 import net.minecraft.world.level.block.state.properties.DirectionProperty;
 import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -67,10 +68,21 @@ public class PhysicsSwitchBlock extends BaseEntityBlock {
         builder.add(ENABLED, FACING);
     }
 
-    /** The lever face points back at the player: the clicked face becomes the back. */
+    /**
+     * The lever face points back at the player.
+     *
+     * <p>{@link BlockPlaceContext#getClickedFace()} is the face of the block that was clicked,
+     * i.e. the face pointing at the player, which is exactly the side the lever has to face: the
+     * switch is placed on that side, so the face it was placed against (the hull) ends up as its
+     * back. Placing it against air has no clicked face, so the player's own side is used
+     * instead.</p>
+     */
     @Override
     public BlockState getStateForPlacement(BlockPlaceContext context) {
-        Direction front = context.getClickedFace().getOpposite();
+        BlockHitResult hit = context.getHitResult();
+        Direction front = hit.getType() == HitResult.Type.MISS
+                ? context.getNearestLookingDirection().getOpposite()
+                : hit.getDirection();
         return this.defaultBlockState().setValue(FACING, front);
     }
 
