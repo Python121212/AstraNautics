@@ -21,7 +21,10 @@ public final class ClientGlueHook {
     private ClientGlueHook() {
     }
 
-    /** Called from the client branch of {@code PhysicsShip#interact} on every right-click with glue. */
+    /**
+     * Called on the client for every right-click with glue: {@code ship} is the hull id, or -1
+     * when the click was on an ordinary block of the world (glue before assembly).
+     */
     public static void note(int ship, BlockPos target) {
         Minecraft minecraft = Minecraft.getInstance();
         long now = minecraft.level == null ? 0L : minecraft.level.getGameTime();
@@ -49,9 +52,14 @@ public final class ClientGlueHook {
         return cell;
     }
 
-    /** The hull the pending cell belongs to, or {@code -1}. */
+    /** The hull the pending cell belongs to, or {@code -1} for a world block / nothing. */
     public static int selectedShipId() {
         return selectedCell() == null ? -1 : shipId;
+    }
+
+    /** True when the pending cell is an ordinary block that is not part of a hull yet. */
+    public static boolean isWorldSelection() {
+        return selectedCell() != null && shipId < 0;
     }
 
     public static void clear() {

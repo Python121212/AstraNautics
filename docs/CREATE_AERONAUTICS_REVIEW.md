@@ -437,3 +437,48 @@ F    = q·liftGain·2s√(1−s²)·n_perp − q·dragGain·(0.08+s²)·v̂
 スイッチを囲む甲板はスイッチの層で切れる / 別のスイッチは飲み込まない / 斜めは繋がらない /
 半径 / 上限 / 空のシード / **隙間をあけた 2 つの山は 2 つの船**（`pieces`）/
 1 つの山は 1 つの船 / スイッチ単体も 1 つの剛体 / 表は裏の逆。
+
+---
+
+## 11. v3.26.0 で本家仕様を見直したこと（グルーは物理化の**前**に塗る）
+
+### 11.1 見直しの結論（一次資料の再確認）
+
+| 本家 | 出典 | この MOD（v3.26.0） |
+| --- | --- | --- |
+| 手順は「**ビルドしてグルーで固める → Physics Assembler のレバーを引く**」。グルーは**物理化前の普通のブロック**に塗る | 本家ガイド（Pixly の手順解説）: "Build the vehicle and glue it. Select every block with Create's Super Glue, or with Honey Glue… Pull the assembler's lever." | **グルーはワールドのブロックに塗る**（`GlueStore`）。組み立て時に船へ引き継ぐ |
+| グルーで固めたブロックが 1 つの contraption | Fandom「Physics Assembler」 | 組み立ての flood fill が**ボンドの相手も引き込む**ので、隙間越しでも 1 体 |
+| グルーは**ブロックに残る**／組み立て後は必須ではない（1 ブロックを物理化してから増築すればグルー不要） | Reddit の実践談（2026-05） | 分解するとブロックは元のセルに戻り、`GlueStore` のボンドもそのまま。物理化後に塗ることも可能（Honey Glue 相当） |
+| contraption が分断されたら、それぞれが独立した contraption になる | Fandom「Physics Assembler」 | **構造が変わったら次の tick に必ず連結を確認**（`splitCheckPending`）。採掘経路の特別扱いをやめた |
+| 分解は**ブロックグリッドに整列できたときだけ**成功し、できないと物理体のまま失敗する | Fandom「Physics Assembler」 | 未実装（現状は常に分解。次版の候補） |
+| 組み立て時に**斜めの接触も取り込む** | 本家ガイド | 面＋グルーのみ（斜めだけでは繋がらない）。26 近傍へ広げるかは未決 |
+
+「分割が起きない」という報告への対応として、**推測で 1 行直すのをやめ**、①分割を不変条件に、
+②目に見える形（`hull.splitPush` の小さな押し離し＋チャット＋ログ）、③切り分け用の
+`/astranautics pieces`（`pieces=1` なら面で繋がっている＝分割されないのが正しい）を入れました。
+
+### 11.2 変更点
+
+* 新規 `physics/GlueStore`（`SavedData`、ファイル `astranautics_glue.dat`）
+  * `add` / `remove` / `removeTouching` / `within` / `partnersOf` / `near`、保存形式は `GlueCodec`
+* `item/GlueItem`
+  * `useOn` で**ワールドのブロック**に塗る（2 クリック、`GLUE_REACH` まで、スニークで剥がす）
+  * 船体セルへの塗布（Honey Glue 相当）は従来どおり `PhysicsShip#interact` から同じ処理へ
+* `block/entity/ShipAssembler`
+  * `floodFill(..., GlueStore)` が**ボンドの相手を引き込む**（`maxBlocks` と半径は守る）
+  * `pieces(found, switch, back, bonds)` でグルー越しの 2 か所を 1 体に
+  * ピースごとに `PhysicsShip#adoptGlue`（ローカル座標へ変換）
+  * `preview` もグルー込みの数を返す
+* `entity/PhysicsShip`
+  * `splitCheckPending` / `splitIfDisconnected` / `connectedPieces` / `markSplitCheck`
+  * 破壊されたセルのグルーは `GlueStore` からも消す
+  * 分割時に `[astranautics] hull <id> split into <n> pieces` をログ、`hull.splitPush` で見た目も分離
+* 新規 `network/GlueSync`（S→C、`GlueCodec` 文字列。1 秒ごと＋変更時）と `client/ClientGlueData`
+  * `GlueHighlighter` は**物理化前のグルーも同じ薄黄色**で描く
+* 新規 `command` の `/astranautics pieces`、`diag` の各行に `pieces= / glue=` を追加
+
+### 11.3 検証
+
+* `ShipAssemblerTest` に `glueAcrossTheGapMakesOneShip`（同じ 2 つの山が、グルー無しなら 2 体、
+  ボンド 1 本で 1 体）を追加
+* CI（`gradlew build`）でコンパイルと全テスト
