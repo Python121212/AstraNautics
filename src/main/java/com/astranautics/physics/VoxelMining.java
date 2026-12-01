@@ -41,6 +41,8 @@ public final class VoxelMining {
     /** Ticks without a packet after which the progress is dropped (vanilla resets on release). */
     private static final int TIMEOUT = 10;
     private static final int SOUND_INTERVAL = 5;
+    /** Ticks after the last mining packet during which the hull ignores punches. */
+    private static final int PUNCH_MUTE_TICKS = 3;
 
     private static final Map<UUID, State> STATES = new HashMap<>();
 
@@ -76,11 +78,19 @@ public final class VoxelMining {
         STATES.clear();
     }
 
-    /** True if this player is mining anything on this hull (used to mute punching). */
+    /**
+     * True if this player is <b>right now</b> mining something on this hull (used to mute
+     * punching).
+     *
+     * <p>Deliberately short: one packet arrives per tick while the button is held, so a gap of
+     * more than a couple of ticks means the button was let go (or the packet was lost), and a
+     * punch must never be swallowed because of a stale state. The longer {@link #TIMEOUT} is only
+     * about forgetting the progress, not about blocking hits.</p>
+     */
     public static boolean isMiningAnything(ServerPlayer player, PhysicsShip ship) {
         State state = STATES.get(player.getUUID());
         return state != null && state.shipId == ship.getId()
-                && player.level().getGameTime() - state.lastTick <= TIMEOUT;
+                && player.level().getGameTime() - state.lastTick <= PUNCH_MUTE_TICKS;
     }
 
     /** Server side: one tick of holding the attack button on {@code cell}. */

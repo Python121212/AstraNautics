@@ -31,8 +31,15 @@ import java.util.Map;
  */
 @Mod.EventBusSubscriber(modid = AstraNautics.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
 public final class ClientMiningHandler {
-    /** Ticks the attack button must be held before this counts as mining (survival). */
-    private static final int HOLD_TICKS = 2;
+    /**
+     * Ticks the attack button must be held before this counts as mining (0.3 s).
+     *
+     * <p>A click has to stay a <b>punch</b> - that is how a ship is shoved around - so mining only
+     * starts once the button is clearly being held. Creative uses the same threshold: there the
+     * block then breaks on the first mining tick, which still reads as instant, but a plain click
+     * is still a punch.</p>
+     */
+    private static final int HOLD_TICKS = 6;
     /** Ticks after which a crack is dropped if its "stop" packet was lost. */
     private static final int STALE_TICKS = 20;
 
@@ -88,9 +95,7 @@ public final class ClientMiningHandler {
         }
 
         heldTicks++;
-        // Creative is instant, like a block: the first held tick already asks to break it.
-        int threshold = minecraft.player.getAbilities().instabuild ? 1 : HOLD_TICKS;
-        if (heldTicks >= threshold) {
+        if (heldTicks >= HOLD_TICKS) {
             reported = true;
             // One packet per tick: the server adds one tick of vanilla progress per packet, so
             // hardness, tool and efficiency all come out exactly as on a real block.
