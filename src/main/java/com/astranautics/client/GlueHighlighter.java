@@ -2,6 +2,7 @@ package com.astranautics.client;
 
 import com.astranautics.AstraNautics;
 import com.astranautics.entity.PhysicsShip;
+import com.astranautics.item.GlueItem;
 import com.astranautics.item.ModItems;
 import com.astranautics.physics.GlueBrush;
 import com.astranautics.physics.GlueCodec;
@@ -69,10 +70,12 @@ public final class GlueHighlighter {
         }
         ItemStack main = minecraft.player.getMainHandItem();
         ItemStack off = minecraft.player.getOffhandItem();
-        boolean holding = main.is(ModItems.GLUE.get()) || off.is(ModItems.GLUE.get());
-        if (!holding) {
+        ItemStack glue = main.is(ModItems.GLUE.get()) ? main
+                : off.is(ModItems.GLUE.get()) ? off : ItemStack.EMPTY;
+        if (glue.isEmpty()) {
             return;
         }
+        int mode = GlueItem.modeOf(glue);
 
         Camera camera = event.getCamera();
         Vec3 eye = camera.getPosition();
@@ -119,12 +122,25 @@ public final class GlueHighlighter {
             boxWorld(lines, pose, cell, CELL_R, CELL_G, CELL_B, CELL_A);
         }
 
-        // The brush preview: the same computation the server does on click.
-        if (hoveredBlock != null && hoveredFace != null && !ClientGlueData.isGlued(hoveredBlock)) {
-            Set<BlockPos> preview = GlueBrush.patch(hoveredBlock, hoveredFace, GlueBrush.RADIUS,
-                    GlueBrush.MAX_CELLS, at -> !minecraft.level.getBlockState(at).isAir());
-            for (BlockPos cell : preview) {
-                boxWorld(lines, pose, cell, PREVIEW_R, PREVIEW_G, PREVIEW_B, PREVIEW_A);
+        // Brush mode: the patch the click would paint, from the same function the server runs.
+        BlockPos start = mode == GlueItem.MODE_RANGE ? ClientGlueSelection.start() : null;
+        if (mode == GlueItem.MODE_BRUSH && hoveredBlock != null && hoveredFace != null) {
+            for (BlockPos cell : GlueBrush.patch(hoveredBlock, hoveredFace, GlueBrush.RADIUS,
+                    GlueBrush.MAX_CELLS, at -> !minecraft.level.getBlockState(at).isAir())) {
+                if (!ClientGlueData.isGlued(cell)) {
+                    boxWorld(lines, pose, cell, PREVIEW_R, PREVIEW_G, PREVIEW_B, PREVIEW_A);
+                }
+            }
+        }
+
+        // The range being marked: the start click, and the box it would make with the block
+        // under the crosshair - exactly what the server will glue on the second click.
+        boolean hullRange = start != null && !ClientGlueSelection.isWorldSelection();
+        if (start != null && !hullRange) {
+            boxWorld(lines, pose, start, HOT_R, HOT_G, HOT_B, HOT_A);
+            if (hoveredBlock != null) {
+                rangeBoxWorld(lines, pose, start, hoveredBlock, PREVIEW_R, PREVIEW_G, PREVIEW_B,
+                        PREVIEW_A);
             }
         }
         if (hoveredBlock != null && ClientGlueData.isGlued(hoveredBlock)) {
@@ -138,11 +154,22 @@ public final class GlueHighlighter {
             }
             if (ship.getId() == hoveredShip && hoveredCell != null) {
                 box(lines, pose, ship, hoveredCell, center, HOT_R, HOT_G, HOT_B, HOT_A);
-                if (hoveredFace != null && !ship.isGlued(hoveredCell)) {
+                if (mode == GlueItem.MODE_BRUSH && hoveredFace != null) {
                     for (BlockPos cell : GlueBrush.patch(hoveredCell, hoveredFace, GlueBrush.RADIUS,
                             GlueBrush.MAX_CELLS, ship::hasCell)) {
-                        box(lines, pose, ship, cell, center, PREVIEW_R, PREVIEW_G, PREVIEW_B, PREVIEW_A);
+                        if (!ship.isGlued(cell)) {
+                            box(lines, pose, ship, cell, center, PREVIEW_R, PREVIEW_G, PREVIEW_B,
+                                    PREVIEW_A);
+                        }
                     }
+                }
+            }
+            // The range being marked on this hull, in the hull's own frame.
+            if (start != null && ClientGlueSelection.owner() == ship.getId()) {
+                box(lines, pose, ship, start, center, HOT_R, HOT_G, HOT_B, HOT_A);
+                if (ship.getId() == hoveredShip && hoveredCell != null) {
+                    rangeBox(lines, pose, ship, start, hoveredCell, center, PREVIEW_R, PREVIEW_G,
+                            PREVIEW_B, PREVIEW_A);
                 }
             }
         }
@@ -160,6 +187,31 @@ public final class GlueHighlighter {
         ship.worldCellCenter(cell, scratch);
         LevelRenderer.renderLineBox(pose, lines,
                 cube(scratch.x, scratch.y, scratch.z).inflate(0.004D), red, green, blue, alpha);
+    }
+
+    /** The twelve edges of the box between two blocks, in world space. */
+    private static void rangeBoxWorld(VertexConsumer lines, PoseStack pose, BlockPos a, BlockPos b,
+                                      float red, float green, float blue, float alpha) {
+        AABB box = new AABB(
+                Math.min(a.getX(), b.getX()), Math.min(a.getY(), b.getY()), Math.min(a.getZ(), b.getZ()),
+                Math.max(a.getX(), b.getX()) + 1.0D, Math.max(a.getY(), b.getY()) + 1.0D,
+                Math.max(a.getZ(), b.getZ()) + 1.0D).inflate(0.004D);
+        LevelRenderer.renderLineBox(pose, lines, box, red, green, blue, alpha);
+    }
+
+    /** The twelve edges of the box between two hull cells, in the hull's own frame. */
+    private static void rangeBox(VertexConsumer lines, PoseStack pose, PhysicsShip ship,
+                                 BlockPos a, BlockPos b, Vector3d scratch,
+                                 float red, float green, float blue, float alpha) {
+        Vector3d from = new Vector3d();
+        Vector3d to = new Vector3d();
+        ship.worldCellCenter(a, from);
+        ship.worldCellCenter(b, to);
+        AABB box = new AABB(
+                Math.min(from.x, to.x) - 0.5D, Math.min(from.y, to.y) - 0.5D, Math.min(from.z, to.z) - 0.5D,
+                Math.max(from.x, to.x) + 0.5D, Math.max(from.y, to.y) + 0.5D,
+                Math.max(from.z, to.z) + 0.5D).inflate(0.004D);
+        LevelRenderer.renderLineBox(pose, lines, box, red, green, blue, alpha);
     }
 
     /** Thin outline of one block of the world. */

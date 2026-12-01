@@ -12,10 +12,10 @@ import java.util.function.Predicate;
 /**
  * The area the glue brush paints with one click.
  *
- * <p>Glue is <b>not</b> a "click one block, click another" tool. You click a block and the brush
- * paints the blocks around it, following the shape they form: a stroke over a wall covers that
- * piece of wall, a stroke over a hull covers that corner of the hull. That is what makes gluing a
- * build read as one motion instead of dozens of clicks, and what the original's Super Glue does.</p>
+ * <p>This is the glue item's <b>brush mode</b> (the default is the original's two-click range).
+ * You click a block and the brush paints the blocks around it, following the shape they form: a
+ * stroke over a wall covers that piece of wall, a stroke over a hull covers that corner of the
+ * hull. That makes gluing a build read as one motion instead of dozens of clicks.</p>
  *
  * <p>The brush grows through <b>shared faces</b> only, so it follows the surface and never jumps
  * across air; it stops after {@link #RADIUS} blocks from the click in every direction and after

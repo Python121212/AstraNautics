@@ -2,37 +2,36 @@ package com.astranautics.physics;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.saveddata.SavedData;
 
-import java.util.Collection;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 
 /**
  * The glue that is on the world, not on a hull.
  *
- * <p>Super Glue is used on the build <b>before</b> it becomes physical: paint the blocks with the
- * brush, then pull the lever on the Physics Assembler. This class is that paint - a set of cells
- * per dimension, kept in the level's saved data so it survives a restart.</p>
+ * <p>Super Glue is used on the build <b>before</b> it becomes physical: mark a range with two
+ * right-clicks, then pull the lever on the Physics Assembler. This class keeps those ranges per
+ * dimension in the level's saved data, so they survive a restart.</p>
  *
- * <p>What the glue is for, exactly:</p>
- * <ul>
- *   <li><b>what gets assembled</b> - the assembler takes the block behind its lever plus the glued
- *       cells chained to it. No glue means one block;</li>
- *   <li><b>what stays in one piece</b> - once physical, glued cells stick to each other
- *       (see {@link HullGraph#components(Set, Set)}).</li>
- * </ul>
- *
- * <p>Glue painted inside a hull moves to the hull at assembly and comes back to the level when the
- * hull is dissolved, so the paint follows the blocks.</p>
+ * <p>A range is not just a box: it holds the blocks the box actually glued (see
+ * {@link GlueRange#resolve}). Everything else reads the flattened cell set - the assembler, the
+ * pale yellow marker and the hull glue - while removal works on the range, so one left click takes
+ * the whole stroke off again the way the original does.</p>
  */
 public final class GlueStore extends SavedData {
     /** Saved-data file name; the level appends {@code .dat}. */
     private static final String FILE = "astranautics_glue";
-    private static final String KEY = "cells";
+    private static final String KEY = "ranges";
+    /** Old single-key format (v3.30.0), read for saves that were made with it. */
+    private static final String LEGACY_KEY = "cells";
 
-    private final Set<BlockPos> cells = new LinkedHashSet<>();
+    private final List<GlueRange> ranges = new ArrayList<>();
 
     public GlueStore() {
     }
@@ -44,66 +43,155 @@ public final class GlueStore extends SavedData {
 
     static GlueStore load(CompoundTag tag) {
         GlueStore store = new GlueStore();
-        store.cells.addAll(GlueCodec.decodeCells(tag.getString(KEY)));
+        if (tag.contains(KEY, Tag.TAG_LIST)) {
+            ListTag list = tag.getList(KEY, Tag.TAG_COMPOUND);
+            for (int i = 0; i < list.size(); i++) {
+                CompoundTag entry = list.getCompound(i);
+                BlockPos first = readPos(entry.getCompound("first"));
+                BlockPos second = readPos(entry.getCompound("second"));
+                Set<BlockPos> cells = GlueCodec.decodeCells(entry.getString("cells"));
+                if (first != null && second != null && !cells.isEmpty()) {
+                    store.ranges.add(new GlueRange(first, second, cells));
+                }
+            }
+        }
+        if (tag.contains(LEGACY_KEY, Tag.TAG_STRING)) {
+            // v3.30.0 kept a flat cell list: every cell becomes a one-block range, so a left
+            // click still removes it and the marker still shows it.
+            for (BlockPos cell : GlueCodec.decodeCells(tag.getString(LEGACY_KEY))) {
+                store.ranges.add(GlueRange.single(cell));
+            }
+        }
         return store;
     }
 
     @Override
     public CompoundTag save(CompoundTag tag) {
-        tag.putString(KEY, GlueCodec.encodeCells(this.cells));
+        ListTag list = new ListTag();
+        for (GlueRange range : this.ranges) {
+            CompoundTag entry = new CompoundTag();
+            entry.put("first", writePos(range.first()));
+            entry.put("second", writePos(range.second()));
+            entry.putString("cells", GlueCodec.encodeCells(range.cells()));
+            list.add(entry);
+        }
+        tag.put(KEY, list);
         return tag;
     }
 
-    /** Every glued cell in this dimension. Read-only copy: mutate through the add/remove calls. */
+    private static CompoundTag writePos(BlockPos pos) {
+        CompoundTag out = new CompoundTag();
+        out.putInt("x", pos.getX());
+        out.putInt("y", pos.getY());
+        out.putInt("z", pos.getZ());
+        return out;
+    }
+
+    private static BlockPos readPos(CompoundTag tag) {
+        if (!tag.contains("x")) {
+            return null;
+        }
+        return new BlockPos(tag.getInt("x"), tag.getInt("y"), tag.getInt("z"));
+    }
+
+    /** Every glued cell in this dimension. Read-only copy. */
     public Set<BlockPos> all() {
-        return Set.copyOf(this.cells);
+        Set<BlockPos> cells = new LinkedHashSet<>();
+        for (GlueRange range : this.ranges) {
+            cells.addAll(range.cells());
+        }
+        return cells;
+    }
+
+    /** The ranges themselves, for removal and diagnostics. */
+    public List<GlueRange> ranges() {
+        return List.copyOf(this.ranges);
+    }
+
+    public int rangeCount() {
+        return this.ranges.size();
     }
 
     public int size() {
-        return this.cells.size();
+        return this.all().size();
     }
 
     public boolean contains(BlockPos cell) {
-        return this.cells.contains(cell);
-    }
-
-    /** Paints one cell. @return false when it was already glued */
-    public boolean add(BlockPos cell) {
-        if (!this.cells.add(cell.immutable())) {
-            return false;
+        for (GlueRange range : this.ranges) {
+            if (range.cells().contains(cell)) {
+                return true;
+            }
         }
-        this.setDirty();
-        return true;
+        return false;
     }
 
-    /** Paints a brush stroke (already expanded to cells). @return how many cells were new */
-    public int addAll(Collection<BlockPos> painted) {
+    /**
+     * Adds a marked range. Cells that an older range already glued are not counted twice.
+     *
+     * @return how many cells this range glued for the first time
+     */
+    public int addRange(GlueRange range) {
+        Set<BlockPos> existing = this.all();
         int added = 0;
-        for (BlockPos cell : painted) {
-            if (this.cells.add(cell.immutable())) {
+        for (BlockPos cell : range.cells()) {
+            if (!existing.contains(cell)) {
                 added++;
             }
         }
-        if (added > 0) {
-            this.setDirty();
-        }
+        this.ranges.add(range);
+        this.setDirty();
         return added;
     }
 
-    public boolean remove(BlockPos cell) {
-        if (!this.cells.remove(cell)) {
-            return false;
+    /**
+     * Removes every range whose box covers {@code pos} - what a left click with glue does.
+     *
+     * @return how many cells stopped being glued
+     */
+    public int removeContaining(BlockPos pos) {
+        Set<BlockPos> before = this.all();
+        boolean any = this.ranges.removeIf(range -> {
+            if (!range.contains(pos)) {
+                return false;
+            }
+            // Only drop the range when this block was actually glued by it: clicking a corner of
+            // the box that was air must not wipe a stroke that starts elsewhere.
+            return range.cells().contains(pos);
+        });
+        if (!any) {
+            return 0;
         }
+        Set<BlockPos> after = this.all();
+        before.removeAll(after);
         this.setDirty();
-        return true;
+        return before.size();
     }
 
-    /** Removes a brush stroke. @return how many cells went */
-    public int removeAll(Collection<BlockPos> painted) {
+    /**
+     * Removes single cells - what happens when blocks become part of a hull: the glue travels with
+     * them instead of staying in the world.
+     *
+     * @return how many cells were removed
+     */
+    public int removeCells(java.util.Collection<BlockPos> cells) {
+        Set<BlockPos> drop = new LinkedHashSet<>(cells);
         int removed = 0;
-        for (BlockPos cell : painted) {
-            if (this.cells.remove(cell)) {
-                removed++;
+        for (int i = this.ranges.size() - 1; i >= 0; i--) {
+            GlueRange range = this.ranges.get(i);
+            Set<BlockPos> keep = new LinkedHashSet<>(range.cells());
+            for (BlockPos cell : keep) {
+                if (drop.contains(cell)) {
+                    keep.remove(cell);
+                    drop.remove(cell);
+                    removed++;
+                }
+            }
+            if (keep.size() == range.cells().size()) {
+                continue;
+            }
+            this.ranges.remove(i);
+            if (!keep.isEmpty()) {
+                this.ranges.add(i, new GlueRange(range.first(), range.second(), keep));
             }
         }
         if (removed > 0) {
@@ -112,11 +200,16 @@ public final class GlueStore extends SavedData {
         return removed;
     }
 
+    /** True when a range covers this block and glued it. */
+    public boolean isGluedAt(BlockPos pos) {
+        return this.contains(pos);
+    }
+
     /** Every glued cell within {@code radius} of {@code center}, for the client marker. */
     public Set<BlockPos> near(BlockPos center, double radius) {
         double radiusSq = radius * radius;
         Set<BlockPos> found = new LinkedHashSet<>();
-        for (BlockPos cell : this.cells) {
+        for (BlockPos cell : this.all()) {
             if (cell.distSqr(center) <= radiusSq) {
                 found.add(cell);
             }
