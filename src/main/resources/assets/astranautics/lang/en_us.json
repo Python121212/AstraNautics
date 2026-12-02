@@ -153,5 +153,6 @@
   "message.astranautics.blueprint.broken": "The blueprint could not be recorded / built (see the log)",
   "tooltip.astranautics.blueprint.test_ship": "Built-in test ship: a 7x13 engine-driven boat with a heavy keel - right-click to place it",
   "tooltip.astranautics.blueprint.empty": "Sneak + right-click a physical ship to record its own design instead",
-  "message.astranautics.blueprint.test_ship": "Test ship"
+  "message.astranautics.blueprint.test_ship": "Test ship",
+  "message.astranautics.blueprint.stats": "Mass %s / the hull can displace %s blocks of water (it floats while mass < displaced)"
 }
