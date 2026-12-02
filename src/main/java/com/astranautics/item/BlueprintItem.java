@@ -17,6 +17,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.InteractionResultHolder;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -147,13 +148,15 @@ public class BlueprintItem extends Item {
     }
 
     @Override
-    public InteractionResult use(Level level, Player player, InteractionHand hand) {
+    public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
         if (level.isClientSide) {
-            return isEmpty(stack) ? InteractionResult.PASS : InteractionResult.SUCCESS;
+            return isEmpty(stack) ? InteractionResultHolder.pass(stack)
+                    : InteractionResultHolder.success(stack);
         }
         Vec3 aim = player.getEyePosition().add(player.getLookAngle().scale(AIR_REACH));
-        return place(level, player, stack, BlockPos.containing(aim.x, aim.y, aim.z));
+        place(level, player, stack, BlockPos.containing(aim.x, aim.y, aim.z));
+        return InteractionResultHolder.consume(stack);
     }
 
     /** Puts the recorded ship down with its lowest block at {@code corner}. */
