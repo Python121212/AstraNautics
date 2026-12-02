@@ -37,7 +37,6 @@ public class ModCreativeTabs {
                         output.accept(ModItems.SAIL.get());
                         output.accept(ModItems.GLUE.get());
                         output.accept(ModItems.BLUEPRINT.get());
-                        output.accept(ModItems.BLUEPRINT_IRON.get());
                     })
                     .build());
 

@@ -12,6 +12,9 @@ public final class AstraConfig {
     public static final ForgeConfigSpec.IntValue ASSEMBLY_RADIUS;
     public static final ForgeConfigSpec.IntValue MAX_BLOCKS;
 
+    // Client rendering
+    public static final ForgeConfigSpec.BooleanValue MESH_HULLS;
+
     // Interaction
     public static final ForgeConfigSpec.DoubleValue PUNCH_SPEED;
 
@@ -91,10 +94,9 @@ public final class AstraConfig {
                 .defineInRange("assemblyRadius", 24, 1, 64);
         MAX_BLOCKS = builder
                 .comment("Maximum number of blocks a single ship may contain.",
-                        "Blocks past this stay in the world too. Bigger hulls cost more per tick.",
-                        "3072 by default so the all-iron blueprint (a hollow 23-cube, about 2,900",
-                        "blocks) can be placed; lower it on a weak device.")
-                .defineInRange("maxBlocks", 3072, 1, 4096);
+                        "Blocks past this stay in the world too. Bigger hulls cost more per tick,",
+                        "so raise this only as far as your device can carry.")
+                .defineInRange("maxBlocks", 1024, 1, 4096);
         PUNCH_SPEED = builder
                 .comment("How fast (blocks/second) a punch can push a ship. Heavier ships move less.")
                 .defineInRange("punchSpeed", 2.5D, 0.0D, 20.0D);
@@ -323,6 +325,15 @@ public final class AstraConfig {
         WING_TRIM_RATE = builder
                 .comment("Dial change per tick while a steering key is held, in degrees.")
                 .defineInRange("trimRate", 1.5D, 0.05D, 30.0D);
+        builder.pop();
+
+        builder.comment("Client rendering").push("client");
+        MESH_HULLS = builder
+                .comment("Bake each hull into graphics buffers instead of drawing it block by",
+                        "block. A frame then costs a few draw calls whatever the size of the ship,",
+                        "which is what keeps large hulls playable on a phone. Turn this off if a",
+                        "hull ever draws wrong: the old path is slower but always right.")
+                .define("meshHulls", true);
         builder.pop();
 
         SPEC = builder.build();

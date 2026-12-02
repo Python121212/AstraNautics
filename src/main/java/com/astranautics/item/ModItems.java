@@ -55,10 +55,6 @@ public class ModItems {
     /** A recorded ship design: right-click puts the ship down as a physical hull. */
     public static final RegistryObject<Item> BLUEPRINT = ITEMS.register("blueprint", BlueprintItem::new);
 
-    /** The all-iron ship: a hull heavy enough that only its sealed inside keeps it afloat. */
-    public static final RegistryObject<Item> BLUEPRINT_IRON = ITEMS.register("blueprint_iron",
-            () -> new BlueprintItem(TestShipDesigns::ironShip));
-
     /** Glue for hull cells: keeps a hull in one piece across gaps. */
     public static final RegistryObject<Item> GLUE = ITEMS.register("glue", GlueItem::new);
 

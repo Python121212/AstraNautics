@@ -58,21 +58,13 @@ public class BlueprintItem extends Item {
     /** How far in front of the player a right-click in the air puts the ship. */
     private static final double AIR_REACH = 3.0D;
 
-    /** What a blank blueprint of this kind puts down. */
-    private final java.util.function.Supplier<TestShipDesigns.Design> builtIn;
-
     public BlueprintItem() {
-        this(TestShipDesigns::engineShip);
-    }
-
-    public BlueprintItem(java.util.function.Supplier<TestShipDesigns.Design> builtIn) {
         super(new Properties().stacksTo(1));
-        this.builtIn = builtIn;
     }
 
-    /** The name of the ship this blueprint builds when it is still blank. */
+    /** The name of the ship a blank blueprint puts down. */
     private String builtInName() {
-        return this.builtIn.get().nameKey();
+        return TestShipDesigns.engineShip().nameKey();
     }
 
     /** True when nothing was recorded on this blueprint yet. */
@@ -185,7 +177,7 @@ public class BlueprintItem extends Item {
         Map<BlockPos, CompoundTag> extraData = new LinkedHashMap<>();
         boolean testShip = structure == null;
         if (testShip) {
-            TestShipDesigns.Design design = this.builtIn.get();
+            TestShipDesigns.Design design = TestShipDesigns.engineShip();
             try {
                 structure = ShipStructure.of(design.voxels());
             } catch (RuntimeException exception) {
