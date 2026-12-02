@@ -5,6 +5,7 @@ import com.astranautics.entity.PhysicsShip;
 import com.astranautics.item.GlueItem;
 import com.astranautics.item.ModItems;
 import com.astranautics.physics.GlueBrush;
+import com.astranautics.physics.GlueRange;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.Camera;
@@ -54,6 +55,17 @@ public final class GlueHighlighter {
     private static final float PREVIEW_R = 1.0F, PREVIEW_G = 0.92F, PREVIEW_B = 0.40F, PREVIEW_A = 0.35F;
     /** The cell under the crosshair: nearly white. */
     private static final float HOT_R = 1.0F, HOT_G = 1.0F, HOT_B = 0.80F, HOT_A = 1.0F;
+
+    /** Most cells the preview flood fill will walk (the server allows far more). */
+    private static final int PREVIEW_CELLS = 4096;
+    /** Most outlines drawn for one preview: a wireframe each costs 12 lines, and this also has to
+     *  run on a phone. The count is what matters, and it is accurate up to a few thousand. */
+    private static final int PREVIEW_DRAWN = 1200;
+
+    private static BlockPos cachedStart;
+    private static BlockPos cachedEnd;
+    private static Set<BlockPos> cachedWorld;
+    private static Set<BlockPos> cachedHull;
 
     private GlueHighlighter() {
     }
@@ -132,12 +144,28 @@ public final class GlueHighlighter {
             }
         }
 
-        // The range being marked: the start click, and the box it would make with the block
-        // under the crosshair - exactly what the server will glue on the second click.
-        boolean hullRange = start != null && !ClientGlueSelection.isWorldSelection();
-        if (start != null && !hullRange) {
+        // The range being marked: the start click, the box it would make with the block under the
+        // crosshair, and - most important - the blocks that box would actually glue.
+        //
+        // The box alone is not enough: a range around a build standing on grass also glues the
+        // ground that is connected to either end, which is how "I only glued my ship" turned into
+        // "the whole floor came with it and left a crater". Showing the cells makes that visible
+        // before the second click.
+        boolean hullSelection = start != null && !ClientGlueSelection.isWorldSelection();
+        if (start != null && !hullSelection) {
             boxWorld(lines, pose, start, HOT_R, HOT_G, HOT_B, HOT_A);
             if (hoveredBlock != null) {
+                int drawn = 0;
+                for (BlockPos cell : worldRange(start, hoveredBlock, minecraft.level)) {
+                    if (drawn >= PREVIEW_DRAWN) {
+                        break;
+                    }
+                    if (ClientGlueData.isGlued(cell)) {
+                        continue;
+                    }
+                    boxWorld(lines, pose, cell, PREVIEW_R, PREVIEW_G, PREVIEW_B, PREVIEW_A);
+                    drawn++;
+                }
                 rangeBoxWorld(lines, pose, start, hoveredBlock, PREVIEW_R, PREVIEW_G, PREVIEW_B,
                         PREVIEW_A);
             }
@@ -167,8 +195,12 @@ public final class GlueHighlighter {
             if (start != null && ClientGlueSelection.owner() == ship.getId()) {
                 box(lines, pose, ship, start, center, HOT_R, HOT_G, HOT_B, HOT_A);
                 if (ship.getId() == hoveredShip && hoveredCell != null) {
-                    rangeBox(lines, pose, ship, start, hoveredCell, center, PREVIEW_R, PREVIEW_G,
-                            PREVIEW_B, PREVIEW_A);
+                    for (BlockPos cell : hullRange(start, hoveredCell, ship)) {
+                        if (!ship.isGlued(cell)) {
+                            box(lines, pose, ship, cell, center, PREVIEW_R, PREVIEW_G, PREVIEW_B,
+                                    PREVIEW_A);
+                        }
+                    }
                 }
             }
         }
@@ -211,6 +243,42 @@ public final class GlueHighlighter {
                 Math.max(from.x, to.x) + 0.5D, Math.max(from.y, to.y) + 0.5D,
                 Math.max(from.z, to.z) + 0.5D).inflate(0.004D);
         LevelRenderer.renderLineBox(pose, lines, box, red, green, blue, alpha);
+    }
+
+    /**
+     * The blocks the world range would glue, cached: the flood fill walks up to a few thousand
+     * blocks, so it runs when the selection moves, not on every frame.
+     */
+    private static Set<BlockPos> worldRange(BlockPos start, BlockPos end,
+                                            net.minecraft.world.level.BlockGetter level) {
+        if (start.equals(cachedStart) && end.equals(cachedEnd) && cachedWorld != null) {
+            return cachedWorld;
+        }
+        // Same rule as the server, with the client's copy of the world: something with a collision
+        // shape, inside the box, reachable from either end. Capped so the preview cannot stall the
+        // frame on an absurd selection (the server caps the real one too).
+        Set<BlockPos> cells = GlueRange.resolve(start, end, at -> {
+            net.minecraft.world.level.block.state.BlockState state = level.getBlockState(at);
+            return !state.isAir() && !state.getCollisionShape(level, at).isEmpty();
+        }, PREVIEW_CELLS);
+        cachedStart = start.immutable();
+        cachedEnd = end.immutable();
+        cachedWorld = cells;
+        cachedHull = null;
+        return cells;
+    }
+
+    /** The hull cells the hull range would glue, cached like {@link #worldRange}. */
+    private static Set<BlockPos> hullRange(BlockPos start, BlockPos end, PhysicsShip ship) {
+        if (start.equals(cachedStart) && end.equals(cachedEnd) && cachedHull != null) {
+            return cachedHull;
+        }
+        Set<BlockPos> cells = GlueRange.resolve(start, end, ship::hasCell, PREVIEW_CELLS);
+        cachedStart = start.immutable();
+        cachedEnd = end.immutable();
+        cachedHull = cells;
+        cachedWorld = null;
+        return cells;
     }
 
     /** Thin outline of one block of the world. */
