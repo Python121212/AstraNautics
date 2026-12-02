@@ -129,7 +129,12 @@ public class PhysicsSwitchBlockEntity extends BlockEntity {
             // A switch placed next to an already physical hull is the "switch it off"
             // control: turn it and the hull goes back to blocks. Only an explicit
             // right-click does this (never the automatic ticker).
-            PhysicsShip nearby = player == null ? null : findNearbyShip(serverLevel, pos);
+            //
+            // It has to be *that* hull, though: taking "the closest hull within 8 blocks" made a
+            // switch dissolve any ship parked next to the build - its blocks appeared where it
+            // stood (so the world suddenly had more blocks) and the build in front of the switch
+            // was never assembled. Only a switch that adopted a hull (`linked`) may turn it off.
+            PhysicsShip nearby = player == null ? null : adoptable(serverLevel, pos, switchEntity);
             if (nearby != null) {
                 int blocks = nearby.getStructure() == null ? 0 : nearby.getStructure().voxels().size();
                 // Disassembly only works when the hull is square to the grid: the original
@@ -184,6 +189,20 @@ public class PhysicsSwitchBlockEntity extends BlockEntity {
             }
         }
         return restored;
+    }
+
+    /**
+     * The hull this switch may turn off: only the one it adopted when it was placed next to an
+     * existing hull. A switch that is about to assemble a build never touches another ship.
+     */
+    @Nullable
+    private static PhysicsShip adoptable(ServerLevel level, BlockPos pos,
+                                         PhysicsSwitchBlockEntity switchEntity) {
+        if (!switchEntity.linked || switchEntity.shipId == null) {
+            return null;
+        }
+        PhysicsShip ship = switchEntity.resolveShip(level);
+        return ship != null && isShipWithin(ship, pos, 8.0D) ? ship : null;
     }
 
     /** Closest physical hull whose bounding box is within reach of this switch. */
