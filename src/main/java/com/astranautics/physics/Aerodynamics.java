@@ -311,8 +311,12 @@ public final class Aerodynamics {
         // Displacement: the hull voxels in the water, plus the sealed air they enclose scaled
         // by how much of the hull is under. That is what lets a hollow wooden boat float while
         // the same wood as a solid block sinks.
-        double displaced = WaterModel.displacedVolume(water.volume, structure.enclosedVolume(),
-                water.fraction);
+        // The shell that is under the surface, plus the air the hull seals in. The cavity is what
+        // makes a hollow boat float: it displaces water from the moment the waterline is inside
+        // the hull, not only once the hull is mostly under.
+        double cavityLift = structure.enclosedVolume() * AstraConfig.CAVITY_BUOYANCY.get()
+                * WaterModel.cavityFraction(water.draft);
+        double displaced = WaterModel.displacedVolume(water.volume, cavityLift);
         double lift = WaterModel.buoyancyImpulse(displaced, AstraConfig.WATER_DENSITY.get(),
                 params.gravity);
         if (lift > MIN_IMPULSE) {
@@ -416,11 +420,14 @@ public final class Aerodynamics {
             // Where the surface actually is in this column, so a voxel the surface cuts through
             // counts partially instead of all-or-nothing: that step is what made the buoyancy
             // force buzz.
-            double waterTop = at.getY() + fluid.getHeight(level, at);
+            double waterTop = WaterModel.surfaceY(at.getY(), fluid.isSource(),
+                    fluid.getHeight(level, at));
             double under = WaterModel.submersion(world.y, waterTop);
             if (under <= 0.0D) {
                 continue;
             }
+            // The deepest submerged voxel decides how much of the sealed air is in the water.
+            contact.draft = Math.max(contact.draft, waterTop - (world.y - 0.5D));
             submergedVolume += under;
             sumX += world.x * under;
             sumY += world.y * under;
@@ -465,6 +472,8 @@ public final class Aerodynamics {
     private static final class WaterContact {
         private double volume;
         private double fraction;
+        /** How deep the lowest submerged voxel is under the surface, in blocks. */
+        private double draft;
         private final Vector3d centroid = new Vector3d();
     }
 }

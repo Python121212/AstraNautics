@@ -78,6 +78,7 @@ public final class AstraConfig {
     public static final ForgeConfigSpec.DoubleValue WATER_DENSITY;
     public static final ForgeConfigSpec.DoubleValue WATER_DRAG;
     public static final ForgeConfigSpec.DoubleValue WATER_RIGHTING;
+    public static final ForgeConfigSpec.DoubleValue CAVITY_BUOYANCY;
 
     static {
         ForgeConfigSpec.Builder builder = new ForgeConfigSpec.Builder();
@@ -228,6 +229,11 @@ public final class AstraConfig {
                 .comment("Extra linear damping while the hull is under water.",
                         "Vertical motion (heave) is damped 2.5x harder: that is the axis that bobs.")
                 .defineInRange("waterDrag", 3.0D, 0.0D, 50.0D);
+        CAVITY_BUOYANCY = builder
+                .comment("How much the air sealed inside a hull pushes it up (hollow ships float).",
+                        "The cavity counts as displaced water as soon as the waterline is inside",
+                        "the hull; 0 makes only the shell displace water.")
+                .defineInRange("cavityBuoyancy", 1.0D, 0.0D, 4.0D);
         WATER_RIGHTING = builder
                 .comment("How strongly the water turns a floating hull upright (per second).",
                         "A boat that is rolled or pitched is pushed back to level; 0 disables it,",

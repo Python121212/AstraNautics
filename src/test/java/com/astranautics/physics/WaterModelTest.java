@@ -57,6 +57,44 @@ class WaterModelTest {
     }
 
     @Test
+    void aFullWaterBlockIsCountedAsAWholeBlock() {
+        // 0.875 is what vanilla reports for still water; counting it literally sank ships that
+        // used to float.
+        assertEquals(63.0D, WaterModel.surfaceY(62, true, 0.875D), 1.0E-9D);
+        assertEquals(62.4D, WaterModel.surfaceY(62, false, 0.4D), 1.0E-9D);
+        // A voxel sitting in a full block of still water is exactly one block displaced.
+        assertEquals(1.0D, WaterModel.submersion(62.5D, WaterModel.surfaceY(62, true, 0.875D)),
+                1.0E-9D);
+    }
+
+    @Test
+    void theAirInsideAHullStartsLiftingAsSoonAsTheWaterlineIsInsideIt() {
+        assertEquals(0.0D, WaterModel.cavityFraction(0.0D), 1.0E-12D);
+        assertEquals(0.5D, WaterModel.cavityFraction(0.25D), 1.0E-12D);
+        assertEquals(1.0D, WaterModel.cavityFraction(0.5D), 1.0E-12D);
+        assertEquals(1.0D, WaterModel.cavityFraction(9.0D), 1.0E-12D);
+    }
+
+    @Test
+    void aHollowHullFloatsWhileTheSameShellFilledInSinks() {
+        // A 4x3x4 hull: 36 blocks of shell around a 2x1x2 cavity (4 m3 of sealed air).
+        double shellMass = 36.0D * 0.55D;      // wooden blocks, relative density 0.55
+        double gravity = 32.0D;
+        double weight = shellMass * gravity * WaterModel.TICK_SECONDS;
+
+        // Draft of one block: the shell under the water is 16 blocks of its bottom layer.
+        double shellUnder = 16.0D;
+        double hollow = WaterModel.displacedVolume(shellUnder,
+                4.0D * WaterModel.cavityFraction(1.0D));
+        double solid = WaterModel.displacedVolume(shellUnder, 0.0D);
+
+        assertTrue(WaterModel.buoyancyImpulse(hollow, 1.0D, gravity) > weight,
+                "a hull with sealed air inside has to float");
+        assertTrue(WaterModel.buoyancyImpulse(solid, 1.0D, gravity) < weight,
+                "the same shell with no cavity is heavier than the water it pushes aside");
+    }
+
+    @Test
     void aHullPushedUnderTheSurfaceComesBackUpAndSettles() {
         // One degree of freedom: mass 20, waterplane area 5, so it floats 4 blocks deep.
         double mass = 20.0D;

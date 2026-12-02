@@ -1370,6 +1370,15 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
                     .withStyle(ChatFormatting.GRAY), false);
         }
 
+        int cavity = this.structure.enclosedVolume();
+        if (cavity > 0) {
+            // What keeps a hollow hull afloat: without this line a boat that will not float
+            // looks like a bug rather than an open cabin.
+            player.displayClientMessage(Component.translatable("message.astranautics.ship.cavity",
+                            cavity, String.format("%.1f", cavity * AstraConfig.CAVITY_BUOYANCY.get()))
+                    .withStyle(ChatFormatting.AQUA), false);
+        }
+
         int balloonVolume = this.structure.balloonVolume();
         if (balloonVolume > 0 && AstraConfig.BALLOON_BURNER.get()) {
             // How much of the balloon is actually full of hot air: the number that decides
