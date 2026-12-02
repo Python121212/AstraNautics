@@ -173,8 +173,8 @@ public class BlueprintItem extends Item {
     }
 
     /** Puts the recorded ship down with its lowest block at {@code corner}. */
-    private static InteractionResult place(Level level, Player player, ItemStack stack,
-                                           BlockPos corner) {
+    private InteractionResult place(Level level, Player player, ItemStack stack,
+                                    BlockPos corner) {
         if (!(level instanceof ServerLevel serverLevel)) {
             return InteractionResult.PASS;
         }
