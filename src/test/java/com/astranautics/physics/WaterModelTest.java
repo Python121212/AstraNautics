@@ -94,19 +94,22 @@ class WaterModelTest {
                 "the same shell with no cavity is heavier than the water it pushes aside");
     }
 
+    /** Weight impulse of one block of the given relative density, in mass * blocks/second. */
+    private static double weightOf(double gravity, double density) {
+        return density * gravity * WaterModel.TICK_SECONDS;
+    }
+
     @Test
     void whatMakesAHullFloatIsWhatItsBlocksAreMadeOf() {
         // Create: Aeronautics displaces water block by block, so the material decides:
         // every block pushes aside one block of water whatever the shape of the build.
         double gravity = 32.0D;
         double water = WaterModel.buoyancyImpulse(1.0D, 1.0D, gravity); // one submerged block
-        java.util.function.DoubleUnaryOperator weightOf =
-                density -> density * gravity * WaterModel.TICK_SECONDS;
 
-        assertTrue(water > weightOf.apply(0.6D), "planks float");
-        assertTrue(water > weightOf.apply(0.8D), "glass floats");
-        assertTrue(water < weightOf.apply(1.4D), "dirt sinks");
-        assertTrue(water < weightOf.apply(2.2D), "stone sinks");
+        assertTrue(water > weightOf(gravity, 0.6D), "planks float");
+        assertTrue(water > weightOf(gravity, 0.8D), "glass floats");
+        assertTrue(water < weightOf(gravity, 1.4D), "dirt sinks");
+        assertTrue(water < weightOf(gravity, 2.2D), "stone sinks");
     }
 
     @Test
