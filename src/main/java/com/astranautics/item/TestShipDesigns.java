@@ -28,9 +28,12 @@ import java.util.Set;
  * block-entity tag: {@code Throttle = 4} and a long burn. Nothing has to be stoked by hand.</p>
  */
 public final class TestShipDesigns {
-    /** The design: hull-local voxels, the cells that are glued, and per-cell block entity data. */
+    /**
+     * The design: hull-local voxels, the cells that are glued, per-cell block entity data, and the
+     * translation key of the ship's name.
+     */
     public record Design(Map<BlockPos, BlockState> voxels, Set<BlockPos> glue,
-                         Map<BlockPos, CompoundTag> data) {
+                         Map<BlockPos, CompoundTag> data, String nameKey) {
     }
 
     /** Hull size. */
@@ -38,6 +41,62 @@ public final class TestShipDesigns {
     public static final int LENGTH = 13;
 
     private TestShipDesigns() {
+    }
+
+    /**
+     * An <b>all-iron</b> ship that still floats.
+     *
+     * <p>Iron is seven times as heavy as water, so a solid block of it sinks and so does a small
+     * shell: a one-block-thick iron box only floats once its sealed inside is about three times
+     * the volume of the iron around it, which needs a cube roughly 21 blocks across. This is that
+     * hull - a 23-cube of iron, hollow, with the air inside doing the floating. It sits in the
+     * water about two thirds submerged, the way a real iron hull rides low, and the sealed room is
+     * <b>9,261 m3</b> against 2,900 blocks of iron, so it has margin to spare.</p>
+     *
+     * <p>Everything that must not break the seal sits outside: the engine, shaft and propeller are
+     * an air-boat fan on the roof, and the physics switch replaces one roof block.</p>
+     */
+    public static Design ironShip() {
+        Map<BlockPos, BlockState> voxels = new LinkedHashMap<>();
+        Map<BlockPos, CompoundTag> data = new LinkedHashMap<>();
+
+        BlockState iron = Blocks.IRON_BLOCK.defaultBlockState();
+        int size = 23;
+        for (int x = 0; x < size; x++) {
+            for (int y = 0; y < size; y++) {
+                for (int z = 0; z < size; z++) {
+                    boolean shell = x == 0 || x == size - 1 || y == 0 || y == size - 1
+                            || z == 0 || z == size - 1;
+                    if (shell) {
+                        voxels.put(new BlockPos(x, y, z), iron);
+                    }
+                }
+            }
+        }
+
+        // Fan on the roof: the hull stays sealed, and the propeller has clean air to blow into.
+        BlockPos propeller = new BlockPos(11, size, 10);
+        BlockPos shaft = new BlockPos(11, size, 11);
+        BlockPos engine = new BlockPos(11, size, 12);
+        voxels.put(propeller, ModBlocks.PROPELLER.get().defaultBlockState()
+                .setValue(PropellerBlock.FACING, Direction.NORTH)
+                .setValue(PropellerBlock.POWERED, Boolean.TRUE));
+        voxels.put(shaft, ModBlocks.SHAFT.get().defaultBlockState()
+                .setValue(RotatedPillarBlock.AXIS, Direction.Axis.Z));
+        voxels.put(engine, ModBlocks.STEAM_ENGINE.get().defaultBlockState()
+                .setValue(RotatedPillarBlock.AXIS, Direction.Axis.Z)
+                .setValue(SteamEngineBlock.LIT, Boolean.TRUE));
+        CompoundTag engineTag = new CompoundTag();
+        engineTag.putInt("Throttle", SteamEngineBlock.MAX_THROTTLE);
+        engineTag.putInt("Burn", 24000);
+        data.put(engine, engineTag);
+
+        // The switch replaces a roof block, so the inside stays sealed.
+        voxels.put(new BlockPos(11, size - 1, 5),
+                ModBlocks.PHYSICS_SWITCH.get().defaultBlockState());
+
+        return new Design(voxels, new LinkedHashSet<>(), data,
+                "message.astranautics.blueprint.iron_ship");
     }
 
     /** The built-in boat: 7 wide, 13 long, engine aft, ballast along the floor. */
@@ -119,6 +178,7 @@ public final class TestShipDesigns {
         engineTag.putInt("Burn", 24000);
         data.put(engine, engineTag);
 
-        return new Design(voxels, glue, data);
+        return new Design(voxels, glue, data,
+                "message.astranautics.blueprint.test_ship");
     }
 }
