@@ -21,7 +21,7 @@ import java.util.function.Supplier;
  * progress of each voxel, so the client can draw cracks on it like a normal block.
  */
 public final class PhysicsNetwork {
-    private static final String PROTOCOL = "2";
+    private static final String PROTOCOL = "3";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(new ResourceLocation(AstraNautics.MODID, "physics"))
@@ -59,6 +59,11 @@ public final class PhysicsNetwork {
                 .encoder(SetGlueMode::encode)
                 .decoder(SetGlueMode::decode)
                 .consumerMainThread(SetGlueMode::handle)
+                .add();
+        CHANNEL.messageBuilder(ShipContent.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(ShipContent::encode)
+                .decoder(ShipContent::decode)
+                .consumerMainThread(ShipContent::handle)
                 .add();
         CHANNEL.messageBuilder(MineState.class, id++, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(MineState::encode)

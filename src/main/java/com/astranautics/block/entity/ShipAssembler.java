@@ -244,6 +244,13 @@ public final class ShipAssembler {
                     + "assembling at {}; removed on the second pass", leftBehind, switchPos);
         }
 
+        // Anyone who was standing inside the build is now inside the ship: put them on the deck.
+        int lifted = ship.liftOutOccupants(level);
+        if (lifted > 0) {
+            AstraNautics.LOGGER.info("[astranautics] moved {} entit(ies) out of the new hull at {}",
+                    lifted, switchPos);
+        }
+
         String detail = found.size() + " blocks assembled"
                 + (hullGlue.isEmpty() ? " (no glue: one block)" : " (" + hullGlue.size() + " glued cells)");
         return new Result(ship, found.size(), Reason.OK, found.size(), detail, 1);
