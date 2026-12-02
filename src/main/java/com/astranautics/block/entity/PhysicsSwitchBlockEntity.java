@@ -57,6 +57,9 @@ public class PhysicsSwitchBlockEntity extends BlockEntity {
     /** True when the last disassembly was refused because the hull is not aligned to the grid. */
     private boolean lastDissolveRefused;
 
+    /** How far the last disassembly had to turn the hull onto the grid, in degrees. */
+    private double lastSnapDegrees;
+
     public PhysicsSwitchBlockEntity(BlockPos pos, BlockState state) {
         super(ModBlockEntities.PHYSICS_SWITCH.get(), pos, state);
     }
@@ -137,9 +140,10 @@ public class PhysicsSwitchBlockEntity extends BlockEntity {
             PhysicsShip nearby = player == null ? null : adoptable(serverLevel, pos, switchEntity);
             if (nearby != null) {
                 int blocks = nearby.getStructure() == null ? 0 : nearby.getStructure().voxels().size();
-                // Disassembly only works when the hull is square to the grid: the original
-                // tries to align the blocks and leaves the contraption physical when it cannot.
-                if (nearby.restore(serverLevel, player != null) != PhysicsShip.Restore.RESTORED) {
+                // Disassembly works at any angle: a hull that is not square to the grid is turned
+                // to the nearest quarter turn first, which keeps the build in one piece.
+                PhysicsShip.Restore restored = nearby.restore(serverLevel, player != null);
+                if (restored == PhysicsShip.Restore.MISALIGNED) {
                     serverLevel.setBlock(pos, state.setValue(PhysicsSwitchBlock.ENABLED, false), 3);
                     if (player != null) {
                         player.displayClientMessage(Component.translatable(
@@ -157,6 +161,12 @@ public class PhysicsSwitchBlockEntity extends BlockEntity {
                     player.displayClientMessage(Component.translatable(
                             "message.astranautics.ship.switched_off", blocks)
                             .withStyle(ChatFormatting.GRAY), false);
+                    if (restored == PhysicsShip.Restore.RESTORED_ROTATED) {
+                        player.displayClientMessage(Component.translatable(
+                                "message.astranautics.ship.dissolved_rotated", blocks,
+                                Math.round(nearby.lastSnapDegrees())).withStyle(ChatFormatting.GRAY),
+                                false);
+                    }
                 }
                 return blocks;
             }
@@ -177,6 +187,13 @@ public class PhysicsSwitchBlockEntity extends BlockEntity {
         // square to the grid; anything else (redstone, cleanup) always restores the blocks.
         int restored = switchEntity.dissolveNow(serverLevel, player != null);
         if (player != null) {
+            if (!switchEntity.lastDissolveRefused && switchEntity.lastSnapDegrees > 0.0D) {
+                // Say it out loud: the ship came back a quarter turn around, not where it stood.
+                player.displayClientMessage(Component.translatable(
+                        "message.astranautics.ship.dissolved_rotated", restored,
+                        Math.round(switchEntity.lastSnapDegrees)).withStyle(ChatFormatting.GRAY),
+                        false);
+            }
             if (switchEntity.lastDissolveRefused) {
                 // Put the lever back on: the hull never came apart.
                 BlockState current = serverLevel.getBlockState(pos);
@@ -332,7 +349,11 @@ public class PhysicsSwitchBlockEntity extends BlockEntity {
         this.shipId = null;
         this.retryCooldown = 0;
         this.lastReason = ShipAssembler.Reason.NONE;
-        this.lastDetail = "dissolved";
+        this.lastSnapDegrees = restored == PhysicsShip.Restore.RESTORED_ROTATED
+                ? ship.lastSnapDegrees() : 0.0D;
+        this.lastDetail = this.lastSnapDegrees > 0.0D
+                ? "dissolved (turned " + Math.round(this.lastSnapDegrees) + " degrees onto the grid)"
+                : "dissolved";
         this.setChanged();
         AstraNautics.LOGGER.info("[astranautics] dissolved the physics ship at {} ({} blocks)",
                 this.worldPosition, blocks);

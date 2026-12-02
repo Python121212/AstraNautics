@@ -163,8 +163,8 @@ public final class AstraCommands {
                 .withStyle(ChatFormatting.GRAY));
         lines.add(Component.literal("pieces= は接着も含めた数（次の tick の分割判定）。"
                 + "faces= は面だけの数（組み立ての判定）").withStyle(ChatFormatting.GRAY));
-        lines.add(Component.literal("aligned=no の剛体は、ブロックのグリッドに揃っていないので分解できません"
-                + "（本家と同じく失敗します）").withStyle(ChatFormatting.GRAY));
+        lines.add(Component.literal("aligned=no の剛体は傾いています。分解はできます（いちばん近い 90 度に"
+                + "向きを合わせて、形を保ったままブロックに戻します）").withStyle(ChatFormatting.GRAY));
 
         for (Component line : lines) {
             player.sendSystemMessage(line);
