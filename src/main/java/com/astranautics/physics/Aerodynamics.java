@@ -226,7 +226,7 @@ public final class Aerodynamics {
         applyThrust(body, structure, pressure, rotation, world, impulse, rpm);
 
         WaterContact water = measureWater(level, body, structure, rotation, world);
-        applyWater(body, structure, params, water);
+        applyWater(body, structure, params, water, rotation);
 
         applyAirDrag(body, structure, pressure, mass);
     }
@@ -304,23 +304,54 @@ public final class Aerodynamics {
     }
 
     private static void applyWater(RigidBody body, ShipStructure structure, PhysicsParams params,
-                                   WaterContact water) {
+                                   WaterContact water, Matrix3d rotation) {
         if (water.volume <= 0.0D) {
             return;
         }
         // Displacement: the hull voxels in the water, plus the sealed air they enclose scaled
         // by how much of the hull is under. That is what lets a hollow wooden boat float while
         // the same wood as a solid block sinks.
-        double displaced = water.volume + structure.enclosedVolume() * water.fraction;
-        double lift = displaced * AstraConfig.WATER_DENSITY.get() * params.gravity * TICK_SECONDS;
+        double displaced = WaterModel.displacedVolume(water.volume, structure.enclosedVolume(),
+                water.fraction);
+        double lift = WaterModel.buoyancyImpulse(displaced, AstraConfig.WATER_DENSITY.get(),
+                params.gravity);
         if (lift > MIN_IMPULSE) {
             body.applyImpulseAt(new Vector3d(0.0D, lift, 0.0D), water.centroid);
         }
 
-        double damping = Math.min(0.5D, AstraConfig.WATER_DRAG.get() * water.fraction * TICK_SECONDS);
+        double drag = AstraConfig.WATER_DRAG.get();
+        // Heave first: a hull in water is a spring, and the vertical is the axis it rings on.
+        double heave = WaterModel.heaveDamping(drag, water.fraction);
+        if (heave > 0.0D) {
+            body.linearVelocity.y *= 1.0D - heave;
+        }
+        double damping = WaterModel.damping(drag, water.fraction);
         if (damping > 0.0D) {
-            body.linearVelocity.mul(1.0D - damping);
-            body.angularVelocity.mul(1.0D - Math.min(0.5D, damping * 1.5D));
+            body.linearVelocity.x *= 1.0D - damping;
+            body.linearVelocity.z *= 1.0D - damping;
+            body.angularVelocity.mul(1.0D - Math.min(0.6D, damping * 1.5D));
+        }
+
+        // A hull that is barely moving is brought to rest: otherwise the endless little
+        // corrections around the waterline keep it from ever settling (and from sleeping).
+        double settle = WaterModel.settling(water.fraction,
+                body.linearVelocity.length(), body.angularVelocity.length(),
+                AstraConfig.SLEEP_LINEAR_THRESHOLD.get(), AstraConfig.SLEEP_ANGULAR_THRESHOLD.get());
+        if (settle > 0.0D) {
+            body.linearVelocity.mul(1.0D - settle);
+            body.angularVelocity.mul(1.0D - settle);
+        }
+
+        // Waterline righting: a rolled or pitched boat has water on one side, which is what
+        // turns it back upright. Without it a hull keeps whatever tilt it landed with.
+        double righting = WaterModel.righting(water.fraction, WaterModel.rightingPerSecond());
+        if (righting > 0.0D) {
+            Vector3d up = rotation.transform(new Vector3d(0.0D, 1.0D, 0.0D), new Vector3d());
+            // up x worldUp: the axis that turns the hull's own up towards the world's up.
+            Vector3d axis = up.cross(new Vector3d(0.0D, 1.0D, 0.0D));
+            if (axis.lengthSquared() > 1.0E-8D) {
+                body.angularVelocity.add(axis.mul(righting));
+            }
         }
     }
 
@@ -369,7 +400,7 @@ public final class Aerodynamics {
         }
 
         int total = 0;
-        int submerged = 0;
+        double submergedVolume = 0.0D;
         double sumX = 0.0D;
         double sumY = 0.0D;
         double sumZ = 0.0D;
@@ -377,21 +408,31 @@ public final class Aerodynamics {
             structure.localCenterRelativeToCom(local, world);
             rotation.transform(world).add(body.position);
             total++;
-            FluidState fluid = level.getFluidState(BlockPos.containing(world.x, world.y, world.z));
+            BlockPos at = BlockPos.containing(world.x, world.y, world.z);
+            FluidState fluid = level.getFluidState(at);
             if (fluid.isEmpty() || !fluid.is(FluidTags.WATER)) {
                 continue;
             }
-            submerged++;
-            contact.volume += fluid.isSource() ? 1.0D : 0.6D;
-            sumX += world.x;
-            sumY += world.y;
-            sumZ += world.z;
+            // Where the surface actually is in this column, so a voxel the surface cuts through
+            // counts partially instead of all-or-nothing: that step is what made the buoyancy
+            // force buzz.
+            double waterTop = at.getY() + fluid.getHeight(level, at);
+            double under = WaterModel.submersion(world.y, waterTop);
+            if (under <= 0.0D) {
+                continue;
+            }
+            submergedVolume += under;
+            sumX += world.x * under;
+            sumY += world.y * under;
+            sumZ += world.z * under;
         }
-        if (submerged == 0) {
+        if (submergedVolume <= 0.0D) {
             return contact;
         }
-        contact.fraction = total == 0 ? 0.0D : (double) submerged / (double) total;
-        contact.centroid.set(sumX / submerged, sumY / submerged, sumZ / submerged);
+        contact.volume = submergedVolume;
+        contact.fraction = total == 0 ? 0.0D : Math.min(1.0D, submergedVolume / total);
+        contact.centroid.set(sumX / submergedVolume, sumY / submergedVolume,
+                sumZ / submergedVolume);
         return contact;
     }
 
