@@ -695,3 +695,30 @@ Create 0.5.x の Super Glue は**範囲指定**です。**始点**と**終点**�
   範囲モードでは**始点＋箱**を描き分けます。
 * 撤去はどちらのモードでも**左クリック**（`GlueMaintenance.onLeftClickBlock`、耐久は消費しない）。
 * `GlueBrush` / `GlueBrushTest` は 16 節で削除しましたが、ブラシモードのために復活させています。
+
+## 18. v3.32.1 で直したこと（見えない船・組み立て時の取り残し）
+
+### 18.1 「物理化したら元の場所が通れない」の正体
+
+船のブロックとグルーは `SynchedEntityData`（`DATA_STRUCTURE` / `DATA_GLUE`）の**文字列**で同期して
+いました。バニラの同期文字列は **32,767 文字**が上限で、ブロック 1 つあたり Base64 で約 21 文字なので
+**約 1,500 ブロック**を超えると書けません。書けないと `ClientboundSetEntityDataPacket` ごと失敗し、
+**クライアントには船のブロックが 1 つも届かない**一方で、サーバー側の船は生きていて当たり判定だけが
+残ります。これが「ブロックが消えたのに元の場所が通れない（見えない壁）」の正体でした。範囲指定の
+グルーでブロック数が増えたり、`maxBlocks` を上げていると踏みやすい条件です。
+
+### 18.2 直し方
+
+* `ShipContent`（S2C、新規）: `shipId` / `structure` / `glue`。各部分 **2 MiB** まで書けるので、
+  現実的な船はすべて収まります。`PacketDistributor.TRACKING_ENTITY` で追跡者へ送り、3 tick
+  繰り返します（取りこぼし対策）。**追跡開始時**は `writeSpawnData` が同じ内容を渡します。
+* `PhysicsShip`: `DATA_STRUCTURE` / `DATA_GLUE` を削除。`applyContent` が構造とグルーを差し替え、
+  `indexStale` / `updateBoundingExtents` / 補間値のスナップを行います。`readSpawnData` でも
+  補間値をスナップ（初フレームが原点に描かれるのを防ぐ）。
+* `updateBoundingExtents`: 構造が無いときに `setBoundingBox` を呼ばずに抜けていたのを修正。
+* `PhysicsShip#liftOutOccupants`: 組み立て直後、新しい船の**中**にいるエンティティを甲板の上へ移します
+  （内側からはブロックが見えず、サーバーに押し出されるだけで「通れない」と感じるため）。
+* `ShipAssembler`: 組み立て後に残ったブロックをもう一度消し、ログに残します。分割したときもログに
+  出します。
+* `PhysicsSwitchBlockEntity#apply(ON)`: **近くにある無関係な船**を分解してしまう問題を修正
+  （`linked` な船だけを OFF にできる）。

@@ -5,7 +5,6 @@ import com.astranautics.entity.PhysicsShip;
 import com.astranautics.item.GlueItem;
 import com.astranautics.item.ModItems;
 import com.astranautics.physics.GlueBrush;
-import com.astranautics.physics.GlueCodec;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.Camera;
@@ -149,7 +148,7 @@ public final class GlueHighlighter {
 
         Vector3d center = new Vector3d();
         for (PhysicsShip ship : ships) {
-            for (BlockPos cell : GlueCodec.decodeCells(ship.entityDataGlue())) {
+            for (BlockPos cell : ship.glueCells()) {
                 box(lines, pose, ship, cell, center, CELL_R, CELL_G, CELL_B, CELL_A);
             }
             if (ship.getId() == hoveredShip && hoveredCell != null) {

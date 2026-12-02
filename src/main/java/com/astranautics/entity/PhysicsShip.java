@@ -97,11 +97,10 @@ import java.util.UUID;
  * coordinates and rendered with the synced orientation.</p>
  */
 public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
-    private static final EntityDataAccessor<String> DATA_STRUCTURE =
-            SynchedEntityData.defineId(PhysicsShip.class, EntityDataSerializers.STRING);
-    /** Glued pairs, encoded with {@link GlueCodec}: the client draws the glue marker from it. */
-    private static final EntityDataAccessor<String> DATA_GLUE =
-            SynchedEntityData.defineId(PhysicsShip.class, EntityDataSerializers.STRING);
+    // The blocks and the glue of a hull used to travel in synced-data strings. Synced strings are
+    // capped at 32767 characters, which a big hull exceeds: the entity data could then not be sent
+    // at all and the client ended up with an invisible hull it could still collide with. Both now
+    // travel in {@link com.astranautics.network.ShipContent}, which has room for any hull.
     private static final EntityDataAccessor<Float> DATA_QX =
             SynchedEntityData.defineId(PhysicsShip.class, EntityDataSerializers.FLOAT);
     private static final EntityDataAccessor<Float> DATA_QY =
@@ -242,8 +241,6 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
 
     @Override
     protected void defineSynchedData() {
-        this.entityData.define(DATA_STRUCTURE, "");
-        this.entityData.define(DATA_GLUE, "");
         this.entityData.define(DATA_QX, 0.0F);
         this.entityData.define(DATA_QY, 0.0F);
         this.entityData.define(DATA_QZ, 0.0F);
@@ -279,9 +276,6 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
 
     @Nullable
     public ShipStructure getStructure() {
-        if (this.structure == null && this.level().isClientSide) {
-            this.structure = ShipStructureCodec.decode(this.entityData.get(DATA_STRUCTURE));
-        }
         return this.structure;
     }
 
@@ -333,6 +327,7 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         ShipStructure current = this.structure;
         if (current == null) {
             half.set(0.5D, 0.5D, 0.5D);
+            this.setBoundingBox(makeBoundingBox());
             return;
         }
 
@@ -356,16 +351,44 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
     @Override
     public void writeSpawnData(FriendlyByteBuf buffer) {
         buffer.writeUtf(this.structure == null ? "" : ShipStructureCodec.encode(this.structure), 1 << 21);
+        buffer.writeUtf(GlueCodec.encodeCells(this.glue), 1 << 21);
     }
 
     @Override
     public void readSpawnData(FriendlyByteBuf buffer) {
-        String data = buffer.readUtf(1 << 21);
-        if (!data.isEmpty()) {
-            this.structure = ShipStructureCodec.decode(data);
-            this.indexStale = true;
-            this.updateBoundingExtents();
+        this.applyContent(buffer.readUtf(1 << 21), buffer.readUtf(1 << 21));
+        if (this.level().isClientSide) {
+            // The spawn packet already put the entity at its centre of mass; without this the
+            // first frames interpolate from (0, 0, 0) and the hull is drawn at the world origin.
+            this.xo = this.getX();
+            this.yo = this.getY();
+            this.zo = this.getZ();
         }
+    }
+
+    /**
+     * Client side: replaces the hull's blocks and glue with what the server sent.
+     *
+     * <p>Called from the spawn data and from {@link com.astranautics.network.ShipContent}, so a
+     * hull always has its blocks on the client, however big it is.</p>
+     */
+    public void applyContent(@Nullable String structureData, @Nullable String glueData) {
+        if (structureData != null && !structureData.isEmpty()) {
+            ShipStructure decoded = ShipStructureCodec.decode(structureData);
+            if (decoded != null) {
+                this.structure = decoded;
+            }
+        }
+        this.glue.clear();
+        if (glueData != null && !glueData.isEmpty()) {
+            this.glue.addAll(GlueCodec.decodeCells(glueData));
+        }
+        this.indexStale = true;
+        this.updateBoundingExtents();
+        // Adding or removing a block moves the hull's centre of mass, and the entity position is
+        // the centre of mass: without snapping the interpolated origin the whole ship is drawn
+        // sliding from the old position for a tick, which reads as "the hull moved".
+        this.structureSnapPending = true;
     }
 
     /**
@@ -436,20 +459,6 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
     }
 
     @Override
-    public void onSyncedDataUpdated(EntityDataAccessor<?> key) {
-        super.onSyncedDataUpdated(key);
-        if (this.level().isClientSide && DATA_STRUCTURE.equals(key)) {
-            this.structure = ShipStructureCodec.decode(this.entityData.get(DATA_STRUCTURE));
-            this.indexStale = true;
-            this.updateBoundingExtents();
-            // Adding or removing a block moves the hull's centre of mass, and the entity position
-            // is the centre of mass: without this the whole ship is drawn sliding from the old
-            // position to the new one for a tick, which reads as "the hull moved".
-            this.structureSnapPending = true;
-        }
-    }
-
-    @Override
     public void tick() {
         super.tick();
 
@@ -513,11 +522,7 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         }
 
         if (this.structureSyncPending || this.structureSyncTicks > 0) {
-            if (this.structureDirty || this.structureSync == null) {
-                this.structureSync = ShipStructureCodec.encode(this.structure);
-                this.structureDirty = false;
-            }
-            this.entityData.set(DATA_STRUCTURE, this.structureSync);
+            this.sendContent();
             this.structureSyncPending = false;
             if (this.structureSyncTicks > 0) {
                 this.structureSyncTicks--;
@@ -857,8 +862,6 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         } else if (tag.contains("GlueCells", Tag.TAG_STRING)) {
             this.glue.addAll(GlueCodec.decodeCells(tag.getString("GlueCells")));
         }
-
-        this.entityData.set(DATA_GLUE, GlueCodec.encodeCells(this.glue));
 
         this.blockEntities.clear();
         if (tag.contains("BlockEntities", Tag.TAG_LIST)) {
@@ -2038,6 +2041,57 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         return true;
     }
 
+    /**
+     * Puts every entity that ended up <b>inside</b> the hull on top of it.
+     *
+     * <p>Assembling the build you are standing in leaves you inside the new rigid body: the blocks
+     * around you are solid, the server keeps pushing you out, and from inside a hull you cannot see
+     * the blocks you are pressed against, which is what "an invisible wall where my build was"
+     * feels like. Moving them onto the deck is what the player expects - the build they were
+     * standing on is now the ship they are standing on.</p>
+     *
+     * @return how many entities were moved
+     */
+    public int liftOutOccupants(ServerLevel level) {
+        if (this.structure == null) {
+            return 0;
+        }
+        VoxelSpatialIndex index = this.getSpatialIndex();
+        if (index == null) {
+            return 0;
+        }
+        List<Entity> nearby = level.getEntities(this, this.getBoundingBox().inflate(1.0D));
+        int moved = 0;
+        for (Entity entity : nearby) {
+            if (entity instanceof PhysicsShip || !entity.isAlive() || entity.isPassenger()) {
+                continue;
+            }
+            AABB box = entity.getBoundingBox().deflate(0.02D);
+            double top = Double.NaN;
+            for (VoxelSpatialIndex.Entry entry : index.entries()) {
+                AABB cell = new AABB(
+                        entry.center.x - entry.halfExtents.x,
+                        entry.center.y - entry.halfExtents.y,
+                        entry.center.z - entry.halfExtents.z,
+                        entry.center.x + entry.halfExtents.x,
+                        entry.center.y + entry.halfExtents.y,
+                        entry.center.z + entry.halfExtents.z);
+                if (!cell.intersects(box)) {
+                    continue;
+                }
+                top = Double.isNaN(top) ? cell.maxY : Math.max(top, cell.maxY);
+            }
+            if (Double.isNaN(top)) {
+                continue;
+            }
+            entity.teleportTo(entity.getX(), top, entity.getZ());
+            entity.setDeltaMovement(Vec3.ZERO);
+            entity.fallDistance = 0.0F;
+            moved++;
+        }
+        return moved;
+    }
+
     /** Removes one block of the hull and drops it (with its contents). */
     public boolean breakVoxelAt(ServerLevel level, BlockPos cell) {
         ShipStructure current = this.structure;
@@ -2140,6 +2194,9 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         if (pieces.size() <= 1) {
             return false;
         }
+        AstraNautics.LOGGER.info("[astranautics] hull {} came apart into {} pieces of {} blocks",
+                this.getId(), pieces.size(),
+                pieces.stream().mapToInt(Set::size).sum());
         this.splitHull(level, current.voxels(), pieces, this.body.position);
         return true;
     }
@@ -2167,13 +2224,28 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
      * which draw the pale yellow glue marker from them.
      */
     public void markGlueDirty() {
-        this.entityData.set(DATA_GLUE, GlueCodec.encodeCells(this.glue));
+        this.sendContent();
         this.wake();
     }
 
-    /** Raw synced glue string; the client renderer decodes it once per hull and frame. */
-    public String entityDataGlue() {
-        return this.entityData.get(DATA_GLUE);
+    /**
+     * Sends the hull's blocks and glue to the players tracking it.
+     *
+     * <p>Repeated for {@link #STRUCTURE_SYNC_TICKS} ticks so a lost packet is not fatal; a player
+     * who starts tracking later gets the same content in the spawn data.</p>
+     */
+    private void sendContent() {
+        if (this.level().isClientSide || this.structure == null) {
+            return;
+        }
+        if (this.structureDirty || this.structureSync == null) {
+            this.structureSync = ShipStructureCodec.encode(this.structure);
+            this.structureDirty = false;
+        }
+        com.astranautics.network.PhysicsNetwork.CHANNEL.send(
+                net.minecraftforge.network.PacketDistributor.TRACKING_ENTITY.with(() -> this),
+                new com.astranautics.network.ShipContent(this.getId(), this.structureSync,
+                        GlueCodec.encodeCells(this.glue)));
     }
 
     /**
@@ -2191,11 +2263,8 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         return current != null && current.voxels().containsKey(cell);
     }
 
-    /** Glued cells of this hull, decoded on the client from the synced data. */
+    /** Glued cells of this hull. The client has them from the spawn data / content packet. */
     public Set<BlockPos> glueCells() {
-        if (this.level().isClientSide) {
-            return GlueCodec.decodeCells(this.entityData.get(DATA_GLUE));
-        }
         return this.glue;
     }
 
