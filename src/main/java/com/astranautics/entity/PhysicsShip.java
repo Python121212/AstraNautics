@@ -24,6 +24,7 @@ import com.astranautics.physics.HullGraph;
 import com.astranautics.physics.Rotators;
 import com.astranautics.physics.RpmSource;
 import com.astranautics.physics.PhysicsParams;
+import com.astranautics.physics.PoseSnap;
 import com.astranautics.physics.RigidBody;
 import com.astranautics.physics.ShipPhysics;
 import com.astranautics.physics.ShipStructure;
@@ -126,6 +127,9 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
     /** Encoded structure, reused while it is unchanged (encoding costs one pass per voxel). */
     @Nullable
     private String structureSync;
+
+    /** How far the last {@link #dissolve} had to turn the hull onto the grid, in degrees. */
+    private double lastSnapDegrees;
     /** Set when {@link #structureSync} no longer matches the structure. */
     private boolean structureDirty = true;
 
@@ -632,17 +636,25 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
     /**
      * What happened when the blocks were asked to go back into the world.
      *
-     * <p>{@link #MISALIGNED} is the original's "disassembly failed" case: Create: Aeronautics
-     * only turns a contraption back into blocks when it can line them up with the block grid,
-     * and leaves it physical otherwise.</p>
+     * <p>Disassembly no longer fails on a tilted hull: it is turned to the nearest quarter turn
+     * and put back ({@link #RESTORED_ROTATED}). {@link #MISALIGNED} is kept only so old callers
+     * still compile; nothing returns it any more.</p>
      */
     public enum Restore {
         /** The blocks are back in the world and the entity is gone. */
         RESTORED,
+        /** Restored, but the hull was tilted and had to be turned onto the grid first. */
+        RESTORED_ROTATED,
         /** There was nothing to put back. */
         NOTHING,
-        /** Not square to the grid: nothing was changed, the hull is still physical. */
+        /** No longer returned: disassembly is never refused for being off the grid. */
+        @Deprecated
         MISALIGNED
+    }
+
+    /** How far the hull had to be turned to land on the grid, in degrees (0 when it was square). */
+    public double lastSnapDegrees() {
+        return this.lastSnapDegrees;
     }
 
 
@@ -703,30 +715,49 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
     }
 
     /**
-     * Disassembly: put the blocks back, or refuse and stay physical when the hull is not square
-     * to the grid (the original's behaviour).
+     * Disassembly: put the blocks back. The hull no longer has to be square to the grid to come
+     * apart - a ship lying on its side or upside down is turned to the nearest quarter turn first,
+     * which keeps its shape (see {@link PoseSnap}).
      *
-     * @param requireAlignment true for a player-initiated disassembly; false for the paths that
-     *                         must never lose blocks (switch broken, chunk cleanup, a physics
-     *                         error parking the ship)
+     * @param requireAlignment kept for the callers that used to need it (a player-initiated
+     *                         disassembly used to be refused when the hull was tilted); every path
+     *                         now restores, so this only decides how loudly it is reported
      */
     public Restore restore(ServerLevel level, boolean requireAlignment) {
         if (this.structure == null) {
             this.discard();
             return Restore.NOTHING;
         }
-        if (requireAlignment && !this.canRestoreToGrid()) {
-            return Restore.MISALIGNED;
-        }
-        this.dissolve(level);
-        return Restore.RESTORED;
+        boolean turned = this.dissolve(level);
+        return turned ? Restore.RESTORED_ROTATED : Restore.RESTORED;
     }
 
-    /** Puts every block back into the world and removes the entity. */
-    public void dissolve(ServerLevel level) {
+    /**
+     * Puts every block back into the world and removes the entity.
+     *
+     * @return true when the hull had to be turned to a quarter turn first (it was not square to
+     *         the grid), false when it was put back exactly as it stood
+     */
+    public boolean dissolve(ServerLevel level) {
         this.flushEngines();
+        boolean turned = false;
         if (this.structure != null) {
             Matrix3d rotation = new Matrix3d(this.body.getRotationMatrix());
+            Vector3d position = new Vector3d(this.body.position);
+            if (!GridAlignment.rotationIsSquare(rotation)) {
+                // Turning beats refusing: rounding each block on its own would stack neighbours
+                // into one cell, and refusing leaves the player with a ship they can never park.
+                // A quarter turn maps one cell onto one cell, so the shape survives - and the
+                // hull is only moved by less than a block to line the cell centres up.
+                Matrix3d squared = PoseSnap.nearestSquare(rotation);
+                this.lastSnapDegrees = PoseSnap.angleDegrees(rotation, squared);
+                position = PoseSnap.snapPosition(squared, this.structure.getCenterOfMass(), position);
+                rotation = squared;
+                turned = true;
+                AstraNautics.LOGGER.info("[astranautics] hull {} was not square to the grid: turned "
+                        + "{} degrees and put its blocks back one per cell", this.getId(),
+                        Math.round(this.lastSnapDegrees));
+            }
             Vector3d local = new Vector3d();
             Vector3d world = new Vector3d();
             // Where each cell actually lands, so the glue can go back on the blocks.
@@ -743,14 +774,22 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             }
             int lift = DissolvePlacement.lift(placement.values(),
                     at -> DissolvePlacement.clear(level.getBlockState(at)));
+            if (lift < 0) {
+                // Under a roof, inside a hill: keep looking upwards rather than leaving half the
+                // build behind. The shape matters more than staying low.
+                lift = DissolvePlacement.liftTo(placement.values(),
+                        at -> DissolvePlacement.clear(level.getBlockState(at)),
+                        DissolvePlacement.MAX_LIFT_FAR);
+            }
             if (lift > 0) {
-                placement.replaceAll((cell, target) -> target.above(lift));
+                int raise = lift;
+                placement.replaceAll((cell, target) -> target.above(raise));
                 AstraNautics.LOGGER.info("[astranautics] hull {} restored {} blocks higher to keep "
-                        + "what was underneath", this.getId(), lift);
+                        + "what was underneath", this.getId(), raise);
             } else if (lift < 0) {
                 // Nowhere to put all of it: place what fits and drop the rest, as before.
                 AstraNautics.LOGGER.info("[astranautics] hull {} has no clear spot within {} blocks; "
-                        + "restoring what fits", this.getId(), DissolvePlacement.MAX_LIFT);
+                        + "restoring what fits", this.getId(), DissolvePlacement.MAX_LIFT_FAR);
             }
 
             for (Map.Entry<BlockPos, BlockState> entry : this.structure.voxels().entrySet()) {
@@ -810,6 +849,7 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             this.structure = null;
         }
         this.discard();
+        return turned;
     }
 
     @Override
@@ -1016,19 +1056,18 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             int blocks = this.structure == null ? 0 : this.structure.voxels().size();
             level.playSound(null, this.getX(), this.getY(), this.getZ(),
                     SoundEvents.LEVER_CLICK, SoundSource.BLOCKS, 0.6F, 0.6F);
-            // Same rule as a switch in the world: the blocks only go back when they can be
-            // lined up with the grid, otherwise the hull stays physical.
-            if (this.restore(level, true) == Restore.MISALIGNED) {
-                level.playSound(null, this.getX(), this.getY(), this.getZ(),
-                        SoundEvents.LEVER_CLICK, SoundSource.BLOCKS, 0.3F, 0.5F);
-                player.displayClientMessage(Component.translatable(
-                        "message.astranautics.ship.misaligned").withStyle(ChatFormatting.YELLOW), false);
-                return InteractionResult.CONSUME;
-            }
+            // Same as a switch in the world: the blocks go back, and a hull that is lying on its
+            // side is turned to the nearest quarter turn first instead of staying physical.
+            Restore restored = this.restore(level, true);
             level.playSound(null, this.getX(), this.getY(), this.getZ(),
                     SoundEvents.BEACON_DEACTIVATE, SoundSource.BLOCKS, 0.5F, 0.7F);
             player.displayClientMessage(Component.translatable(
                     "message.astranautics.ship.switched_off", blocks).withStyle(ChatFormatting.GRAY), false);
+            if (restored == Restore.RESTORED_ROTATED) {
+                player.displayClientMessage(Component.translatable(
+                        "message.astranautics.ship.dissolved_rotated", blocks,
+                        Math.round(this.lastSnapDegrees)).withStyle(ChatFormatting.GRAY), false);
+            }
             return InteractionResult.CONSUME;
         }
 

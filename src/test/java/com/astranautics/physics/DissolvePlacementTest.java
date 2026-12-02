@@ -3,6 +3,7 @@ package com.astranautics.physics;
 import net.minecraft.core.BlockPos;
 import org.junit.jupiter.api.Test;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -27,6 +28,21 @@ class DissolvePlacementTest {
         List<BlockPos> targets = List.of(p(5), p(6), p(7));
         int lift = DissolvePlacement.lift(targets, pos -> !grass.contains(pos));
         assertEquals(1, lift, "the whole shape moves up one block, nothing is dropped");
+    }
+
+    @Test
+    void aRoofAboveTheHullIsClearedBySearchingFurther() {
+        // Everything from y=5 up to y=20 is solid: the shape still comes back, 21 blocks higher,
+        // instead of half of it turning into items.
+        Set<BlockPos> roof = new HashSet<>();
+        for (int y = 5; y <= 20; y++) {
+            roof.add(p(y));
+        }
+        List<BlockPos> targets = List.of(p(5), p(6));
+        assertEquals(16, DissolvePlacement.liftTo(targets,
+                pos -> !roof.contains(pos), DissolvePlacement.MAX_LIFT_FAR));
+        assertEquals(-1, DissolvePlacement.lift(targets, pos -> !roof.contains(pos)),
+                "the short search still reports that it does not fit");
     }
 
     @Test

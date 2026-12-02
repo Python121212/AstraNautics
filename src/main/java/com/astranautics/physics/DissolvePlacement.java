@@ -22,6 +22,13 @@ public final class DissolvePlacement {
     /** How far a structure may be lifted to find room for all of it. */
     public static final int MAX_LIFT = 8;
 
+    /**
+     * How far the search goes before a block is dropped instead of placed: a hull that comes apart
+     * inside a house or under an overhang still has to come back in one piece, so the search runs
+     * far enough to clear it. Only a build with no air above it at all falls back to items.
+     */
+    public static final int MAX_LIFT_FAR = 64;
+
     private DissolvePlacement() {
     }
 
@@ -37,10 +44,15 @@ public final class DissolvePlacement {
      *         even lifted by {@link #MAX_LIFT} (the caller then places what it can)
      */
     public static int lift(Collection<BlockPos> targets, Predicate<BlockPos> clearAt) {
+        return liftTo(targets, clearAt, MAX_LIFT);
+    }
+
+    /** The smallest lift up to {@code maxLift}, or {@code -1} when even that does not fit. */
+    public static int liftTo(Collection<BlockPos> targets, Predicate<BlockPos> clearAt, int maxLift) {
         if (targets.isEmpty()) {
             return 0;
         }
-        for (int lift = 0; lift <= MAX_LIFT; lift++) {
+        for (int lift = 0; lift <= maxLift; lift++) {
             boolean all = true;
             for (BlockPos target : targets) {
                 if (!clearAt.test(target.above(lift))) {
