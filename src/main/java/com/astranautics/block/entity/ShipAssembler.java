@@ -255,9 +255,6 @@ public final class ShipAssembler {
             return exception(exception);
         }
 
-        // The glue now lives on the hull.
-        glue.removeCells(hullGlue);
-
         // Remove the source blocks only after the entity exists. The switch goes last: removing
         // the block that owns the block entity we are ticking is the least invasive at the end.
         for (BlockPos pos : found) {
@@ -284,8 +281,24 @@ public final class ShipAssembler {
                     + "assembling at {}; removed on the second pass", stubborn, switchPos);
         }
 
+        // The glue now lives on the hull. This is bookkeeping: if it ever fails, the world must not
+        // keep the blocks in place (that would duplicate the hull), so it runs after the removal
+        // and cannot take the assembly down with it.
+        try {
+            glue.removeCells(hullGlue);
+        } catch (Exception exception) {
+            AstraNautics.LOGGER.error("[astranautics] could not move the glue of the hull at {} "
+                    + "out of the world store; the hull itself is fine", switchPos, exception);
+        }
+
         // Anyone who was standing inside the build is now inside the ship: put them on the deck.
-        int lifted = ship.liftOutOccupants(level);
+        int lifted = 0;
+        try {
+            lifted = ship.liftOutOccupants(level);
+        } catch (Exception exception) {
+            AstraNautics.LOGGER.error("[astranautics] could not move the entities out of the new hull "
+                    + "at {}", switchPos, exception);
+        }
         if (lifted > 0) {
             AstraNautics.LOGGER.info("[astranautics] moved {} entit(ies) out of the new hull at {}",
                     lifted, switchPos);

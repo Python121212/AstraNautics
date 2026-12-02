@@ -178,12 +178,15 @@ public final class GlueStore extends SavedData {
         int removed = 0;
         for (int i = this.ranges.size() - 1; i >= 0; i--) {
             GlueRange range = this.ranges.get(i);
-            Set<BlockPos> keep = new LinkedHashSet<>(range.cells());
-            for (BlockPos cell : keep) {
-                if (drop.contains(cell)) {
-                    keep.remove(cell);
-                    drop.remove(cell);
+            // Build the remainder into a fresh set: removing from the set being walked threw a
+            // ConcurrentModificationException, and because the assembler calls this after the hull
+            // is spawned, that exception left the ship in place *and* the blocks in the world.
+            Set<BlockPos> keep = new LinkedHashSet<>();
+            for (BlockPos cell : range.cells()) {
+                if (drop.remove(cell)) {
                     removed++;
+                } else {
+                    keep.add(cell);
                 }
             }
             if (keep.size() == range.cells().size()) {
