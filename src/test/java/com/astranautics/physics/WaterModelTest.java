@@ -95,6 +95,28 @@ class WaterModelTest {
     }
 
     @Test
+    void whatMakesAHullFloatIsWhatItsBlocksAreMadeOf() {
+        // Create: Aeronautics displaces water block by block, so the material decides:
+        // every block pushes aside one block of water whatever the shape of the build.
+        double gravity = 32.0D;
+        double water = WaterModel.buoyancyImpulse(1.0D, 1.0D, gravity); // one submerged block
+        double weightOf = density -> density * gravity * WaterModel.TICK_SECONDS;
+
+        assertTrue(water > weightOf.apply(0.6D), "planks float");
+        assertTrue(water > weightOf.apply(0.8D), "glass floats");
+        assertTrue(water < weightOf.apply(1.4D), "dirt sinks");
+        assertTrue(water < weightOf.apply(2.2D), "stone sinks");
+    }
+
+    @Test
+    void aSlabDisplacesHalfABlock() {
+        double full = WaterModel.displacedVolume(1.0D, 0.0D);
+        double slab = WaterModel.displacedVolume(0.5D, 0.0D);
+        assertEquals(1.0D, full, 1.0E-12D);
+        assertEquals(0.5D, slab, 1.0E-12D);
+    }
+
+    @Test
     void aHullPushedUnderTheSurfaceComesBackUpAndSettles() {
         // One degree of freedom: mass 20, waterplane area 5, so it floats 4 blocks deep.
         double mass = 20.0D;

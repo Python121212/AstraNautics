@@ -232,13 +232,15 @@ public final class AstraConfig {
         CAVITY_BUOYANCY = builder
                 .comment("How much the air sealed inside a hull pushes it up (hollow ships float).",
                         "The cavity counts as displaced water as soon as the waterline is inside",
-                        "the hull; 0 makes only the shell displace water.")
+                        "the hull. Create: Aeronautics does not count hollow space, so 0 is the",
+                        "faithful setting; 1.0 makes a cabin hold its ship up.")
                 .defineInRange("cavityBuoyancy", 1.0D, 0.0D, 4.0D);
         WATER_RIGHTING = builder
                 .comment("How strongly the water turns a floating hull upright (per second).",
-                        "A boat that is rolled or pitched is pushed back to level; 0 disables it,",
-                        "which leaves a raft free to sit on its side.")
-                .defineInRange("waterRighting", 1.2D, 0.0D, 20.0D);
+                        "0 (default) is Create: Aeronautics' behaviour: the hull tilts as its",
+                        "buoyancy says and is not straightened. Raise it (1.0-2.0) for a boat",
+                        "that always comes back to level.")
+                .defineInRange("waterRighting", 0.0D, 0.0D, 20.0D);
         builder.pop();
 
         builder.push("hook");
