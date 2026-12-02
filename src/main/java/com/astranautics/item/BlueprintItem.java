@@ -58,8 +58,21 @@ public class BlueprintItem extends Item {
     /** How far in front of the player a right-click in the air puts the ship. */
     private static final double AIR_REACH = 3.0D;
 
+    /** What a blank blueprint of this kind puts down. */
+    private final java.util.function.Supplier<TestShipDesigns.Design> builtIn;
+
     public BlueprintItem() {
+        this(TestShipDesigns::engineShip);
+    }
+
+    public BlueprintItem(java.util.function.Supplier<TestShipDesigns.Design> builtIn) {
         super(new Properties().stacksTo(1));
+        this.builtIn = builtIn;
+    }
+
+    /** The name of the ship this blueprint builds when it is still blank. */
+    private String builtInName() {
+        return this.builtIn.get().nameKey();
     }
 
     /** True when nothing was recorded on this blueprint yet. */
@@ -172,7 +185,7 @@ public class BlueprintItem extends Item {
         Map<BlockPos, CompoundTag> extraData = new LinkedHashMap<>();
         boolean testShip = structure == null;
         if (testShip) {
-            TestShipDesigns.Design design = TestShipDesigns.engineShip();
+            TestShipDesigns.Design design = this.builtIn.get();
             try {
                 structure = ShipStructure.of(design.voxels());
             } catch (RuntimeException exception) {
@@ -230,7 +243,7 @@ public class BlueprintItem extends Item {
             ship.setBlockEntityData(blockEntityData);
             ship.adoptGlue(glue);
             if (testShip) {
-                ship.setCustomName(Component.translatable("message.astranautics.blueprint.test_ship"));
+                ship.setCustomName(Component.translatable(this.builtInName()));
             }
         } catch (RuntimeException exception) {
             AstraNautics.LOGGER.error("[astranautics] a blueprint could not build its ship at {}",
@@ -276,8 +289,9 @@ public class BlueprintItem extends Item {
     public void appendHoverText(ItemStack stack, Level level, List<Component> tooltip,
                                 TooltipFlag flag) {
         if (isEmpty(stack)) {
+            tooltip.add(Component.translatable(this.builtInName()).withStyle(ChatFormatting.AQUA));
             tooltip.add(Component.translatable("tooltip.astranautics.blueprint.test_ship")
-                    .withStyle(ChatFormatting.AQUA));
+                    .withStyle(ChatFormatting.DARK_GRAY));
             tooltip.add(Component.translatable("tooltip.astranautics.blueprint.empty")
                     .withStyle(ChatFormatting.DARK_GRAY));
             return;

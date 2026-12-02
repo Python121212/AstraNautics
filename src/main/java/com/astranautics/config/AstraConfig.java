@@ -91,8 +91,10 @@ public final class AstraConfig {
                 .defineInRange("assemblyRadius", 24, 1, 64);
         MAX_BLOCKS = builder
                 .comment("Maximum number of blocks a single ship may contain.",
-                        "Blocks past this stay in the world too. Bigger hulls cost more per tick.")
-                .defineInRange("maxBlocks", 1024, 1, 4096);
+                        "Blocks past this stay in the world too. Bigger hulls cost more per tick.",
+                        "3072 by default so the all-iron blueprint (a hollow 23-cube, about 2,900",
+                        "blocks) can be placed; lower it on a weak device.")
+                .defineInRange("maxBlocks", 3072, 1, 4096);
         PUNCH_SPEED = builder
                 .comment("How fast (blocks/second) a punch can push a ship. Heavier ships move less.")
                 .defineInRange("punchSpeed", 2.5D, 0.0D, 20.0D);
