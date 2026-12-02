@@ -77,6 +77,7 @@ public final class AstraConfig {
     public static final ForgeConfigSpec.DoubleValue HOOK_DISTANCE;
     public static final ForgeConfigSpec.DoubleValue WATER_DENSITY;
     public static final ForgeConfigSpec.DoubleValue WATER_DRAG;
+    public static final ForgeConfigSpec.DoubleValue WATER_RIGHTING;
 
     static {
         ForgeConfigSpec.Builder builder = new ForgeConfigSpec.Builder();
@@ -224,8 +225,14 @@ public final class AstraConfig {
                         "Sealed air inside the hull counts as displaced volume too.")
                 .defineInRange("waterDensity", 1.0D, 0.0D, 100.0D);
         WATER_DRAG = builder
-                .comment("Extra linear damping while the hull is under water.")
+                .comment("Extra linear damping while the hull is under water.",
+                        "Vertical motion (heave) is damped 2.5x harder: that is the axis that bobs.")
                 .defineInRange("waterDrag", 3.0D, 0.0D, 50.0D);
+        WATER_RIGHTING = builder
+                .comment("How strongly the water turns a floating hull upright (per second).",
+                        "A boat that is rolled or pitched is pushed back to level; 0 disables it,",
+                        "which leaves a raft free to sit on its side.")
+                .defineInRange("waterRighting", 1.2D, 0.0D, 20.0D);
         builder.pop();
 
         builder.push("hook");
