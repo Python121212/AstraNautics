@@ -272,16 +272,16 @@ public final class ShipAssembler {
         // A block that is both in the hull and still in the world is a duplicate: it can be mined
         // for a free item and it keeps the place the hull was taken from occupied. Sweep once and
         // say so in the log, so a block that refuses to go is visible instead of silently doubling.
-        int leftBehind = 0;
+        int stubborn = 0;
         for (BlockPos pos : found) {
             if (!level.getBlockState(pos).isAir()) {
                 level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2 | 16);
-                leftBehind++;
+                stubborn++;
             }
         }
-        if (leftBehind > 0) {
+        if (stubborn > 0) {
             AstraNautics.LOGGER.warn("[astranautics] {} block(s) stayed in the world after "
-                    + "assembling at {}; removed on the second pass", leftBehind, switchPos);
+                    + "assembling at {}; removed on the second pass", stubborn, switchPos);
         }
 
         // Anyone who was standing inside the build is now inside the ship: put them on the deck.
