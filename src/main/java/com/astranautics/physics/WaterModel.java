@@ -46,6 +46,22 @@ public final class WaterModel {
     }
 
     /**
+     * The water surface height in a column, in world Y.
+     *
+     * <p>A full water block is counted as a <b>whole</b> block. Vanilla reports its fluid height
+     * as 0.875 of the block, and counting that literally cost every hull an eighth of its
+     * buoyancy - ships that floated before started to sink. Flowing water keeps its real height,
+     * which is what makes a shallow flow push a hull up less.</p>
+     *
+     * @param blockY      the block's Y coordinate
+     * @param source      whether the fluid is a source block (still water)
+     * @param fluidHeight the fluid's own height inside the block, 0..1
+     */
+    public static double surfaceY(int blockY, boolean source, double fluidHeight) {
+        return blockY + (source ? 1.0D : clamp01(fluidHeight));
+    }
+
+    /**
      * How much of a one-block-tall voxel is below the water surface, 0..1.
      *
      * <p>The surface usually cuts a block in half: {@code waterTopY} is that surface, and the
@@ -57,10 +73,30 @@ public final class WaterModel {
         return clamp01(waterTopY - (voxelCentreY - 0.5D));
     }
 
-    /** Displaced volume of water for a hull in the water, in blocks. */
-    public static double displacedVolume(double submergedVolume, double enclosedVolume,
-                                         double submergedFraction) {
-        return Math.max(0.0D, submergedVolume + enclosedVolume * clamp01(submergedFraction));
+    /**
+     * How deep the hull has to sit before the air sealed inside it lifts with its full volume.
+     *
+     * <p>A hollow hull floats on the air it traps, and that air works from the first centimetre:
+     * the waterline only has to be inside the hull for the cavity to displace its water. Ramping
+     * it in over half a block gives a smooth restoring force instead of a switch that pops the
+     * hull out of the water.</p>
+     */
+    public static final double CAVITY_DRAFT = 0.5D;
+
+    /** How much of the sealed air is "in the water", 0..1, from how deep the hull sits. */
+    public static double cavityFraction(double draft) {
+        return clamp01(draft / CAVITY_DRAFT);
+    }
+
+    /**
+     * Displaced volume of water for a hull in the water, in blocks.
+     *
+     * @param submergedShell the hull voxels under the surface (the displaced water of the shell)
+     * @param cavityLift     the sealed air the hull carries, already scaled by
+     *                       {@link #cavityFraction} and the config
+     */
+    public static double displacedVolume(double submergedShell, double cavityLift) {
+        return Math.max(0.0D, submergedShell + Math.max(0.0D, cavityLift));
     }
 
     /** The upward impulse for one tick, in mass * blocks/second. */
