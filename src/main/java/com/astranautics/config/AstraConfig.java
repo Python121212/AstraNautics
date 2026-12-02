@@ -83,11 +83,14 @@ public final class AstraConfig {
 
         builder.comment("Rigid body physics simulation").push("physics");
         ASSEMBLY_RADIUS = builder
-                .comment("Radius (in blocks) around the physics switch that is scanned for the ship structure.")
-                .defineInRange("assemblyRadius", 10, 1, 32);
+                .comment("Radius (in blocks) around the physics switch that is scanned for the ship structure.",
+                        "Anything of the build further than this from the switch stays in the world: a",
+                        "long ship with the switch at one end needs a radius as long as the ship.")
+                .defineInRange("assemblyRadius", 24, 1, 64);
         MAX_BLOCKS = builder
-                .comment("Maximum number of blocks a single ship may contain.")
-                .defineInRange("maxBlocks", 512, 1, 4096);
+                .comment("Maximum number of blocks a single ship may contain.",
+                        "Blocks past this stay in the world too. Bigger hulls cost more per tick.")
+                .defineInRange("maxBlocks", 1024, 1, 4096);
         PUNCH_SPEED = builder
                 .comment("How fast (blocks/second) a punch can push a ship. Heavier ships move less.")
                 .defineInRange("punchSpeed", 2.5D, 0.0D, 20.0D);

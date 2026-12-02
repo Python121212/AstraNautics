@@ -2,6 +2,7 @@ package com.astranautics.block.entity;
 
 import com.astranautics.AstraNautics;
 import com.astranautics.block.PhysicsSwitchBlock;
+import com.astranautics.config.AstraConfig;
 import com.astranautics.entity.ModEntities;
 import com.astranautics.entity.PhysicsShip;
 import com.astranautics.physics.GlueStore;
@@ -69,10 +70,33 @@ public final class ShipAssembler {
      * @param detail English debug text for the log / status line
      */
     public record Result(@Nullable PhysicsShip ship, int blocks, Reason reason, int arg, String detail,
-                         int pieces) {
+                         int pieces, int leftBehind) {
         /** Single-piece result. */
         public Result(@Nullable PhysicsShip ship, int blocks, Reason reason, int arg, String detail) {
-            this(ship, blocks, reason, arg, detail, 1);
+            this(ship, blocks, reason, arg, detail, 1, 0);
+        }
+
+        public Result(@Nullable PhysicsShip ship, int blocks, Reason reason, int arg, String detail,
+                      int pieces) {
+            this(ship, blocks, reason, arg, detail, pieces, 0);
+        }
+
+        /** True when the build was bigger than the assembly window and part of it stayed. */
+        public boolean incomplete() {
+            return this.leftBehind > 0;
+        }
+
+        /**
+         * Told after an assembly that could not take the whole build.
+         *
+         * <p>This is the answer to "the blocks did not disappear": they were outside the switch's
+         * radius or past the block limit, so they never joined. Saying so beats leaving the player
+         * to wonder why half of their ship is still standing in the world.</p>
+         */
+        public Component leftoverMessage() {
+            return Component.translatable("message.astranautics.ship.left_behind", this.leftBehind,
+                            AstraConfig.ASSEMBLY_RADIUS.get(), AstraConfig.MAX_BLOCKS.get())
+                    .withStyle(ChatFormatting.YELLOW);
         }
 
         public boolean ok() {
@@ -136,6 +160,22 @@ public final class ShipAssembler {
         if (found.isEmpty()) {
             return new Result(null, 0, Reason.EMPTY, radius,
                     "no blocks with a collision shape within " + radius + " blocks");
+        }
+
+        // What the build would have been without the assembly window: everything glued to the
+        // switch, wherever it is. The difference is what the player sees left behind, and telling
+        // them the number (plus the two config values) is the difference between "the mod is
+        // broken" and "raise assemblyRadius".
+        int leftBehind = 0;
+        try {
+            Set<BlockPos> wholeBuild = hullCells(switchPos, backPos, painted, Integer.MAX_VALUE,
+                    pos -> behind(switchPos, front, pos)
+                            && isAssemblable(level, pos)
+                            && !isForeignSwitch(level, pos, switchPos));
+            leftBehind = Math.max(0, wholeBuild.size() - found.size());
+        } catch (Exception exception) {
+            AstraNautics.LOGGER.warn("[astranautics] could not measure the untaken part of the build at {}",
+                    switchPos, exception);
         }
 
         int minX = Integer.MAX_VALUE;
@@ -251,9 +291,15 @@ public final class ShipAssembler {
                     lifted, switchPos);
         }
 
+        if (leftBehind > 0) {
+            AstraNautics.LOGGER.warn("[astranautics] {} block(s) of the build at {} stayed in the world "
+                            + "(assemblyRadius {}, maxBlocks {})", leftBehind, switchPos,
+                    AstraConfig.ASSEMBLY_RADIUS.get(), AstraConfig.MAX_BLOCKS.get());
+        }
+
         String detail = found.size() + " blocks assembled"
                 + (hullGlue.isEmpty() ? " (no glue: one block)" : " (" + hullGlue.size() + " glued cells)");
-        return new Result(ship, found.size(), Reason.OK, found.size(), detail, 1);
+        return new Result(ship, found.size(), Reason.OK, found.size(), detail, 1, leftBehind);
     }
 
     private static Result exception(Exception exception) {

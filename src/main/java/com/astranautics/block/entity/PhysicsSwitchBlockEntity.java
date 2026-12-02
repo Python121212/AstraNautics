@@ -164,6 +164,11 @@ public class PhysicsSwitchBlockEntity extends BlockEntity {
             ShipAssembler.Result result = switchEntity.assembleNow(serverLevel);
             if (player != null) {
                 player.displayClientMessage(result.message(), false);
+                if (result.incomplete()) {
+                    // Half the build still standing in the world is not a bug in the mod: it was
+                    // outside the switch's radius or past the block limit. Say which.
+                    player.displayClientMessage(result.leftoverMessage(), false);
+                }
             }
             return result.blocks();
         }

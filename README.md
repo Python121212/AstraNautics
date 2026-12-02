@@ -3,7 +3,7 @@
 Minecraft **1.20.1 / Forge 47.x** の MOD です。ブロックで組んだ構造物を**そのまま剛体として
 切り離し、物理演算で動かします**（Create: Aeronautics / Valkyrien Skies 系）。
 
-- Mod ID `astranautics` / バージョン `3.32.2`
+- Mod ID `astranautics` / バージョン `3.32.3`
 - Minecraft `1.20.1`（`[1.20.1,1.21)`） / Forge `47.x` / Java 17 / **依存は Forge のみ**
 
 ![ブロックテクスチャ](docs/images/block_textures.png)
@@ -126,6 +126,7 @@ CI は GitHub Actions（`.github/workflows/build.yml` でコンパイル＋テ�
 | 分解できない | `/astranautics pieces` の `aligned=no` が理由。水平にしてブロックに合わせる |
 | 重い（FPS/TPS） | `physics.substeps` を 1、`collisions.shipVsShip` を切る、`physics.maxBlocks` を下げる |
 | 地面ごと巻き込まれる | スイッチを地面から離す。`assemblyRadius` / `maxBlocks` を下げる |
+| 物理化したのに元のブロックが残る | レバーから半径 `assemblyRadius`（既定 24）より遠い／`maxBlocks`（既定 1024）を超えたブロックは船に入らず世界に残ります。組み立て後に**残った数**がチャットに出るので、config で上限を上げてください |
 | 増築したら船がずれる | v3.32.0 で修正（重心移動に合わせて描画位置をスナップ） |
 | 分解したら草が消える | v3.32.0 で修正（戻す先が埋まっていれば構造ごと上へずらす） |
 | 船の上でガクガクする／すり抜ける | `collisions.shipVsEntity` を確認、`/astranautics watch` で切り分け |
@@ -136,6 +137,7 @@ CI は GitHub Actions（`.github/workflows/build.yml` でコンパイル＋テ�
 
 | 版 | 内容 |
 | --- | --- |
+| v3.32.3 | **組み立て範囲を拡大**（`assemblyRadius` 24 / `maxBlocks` 1024）。範囲外・上限超えで**世界に残ったブロック数をチャットで通知** |
 | v3.32.2 | 範囲指定の**プレビューに「実際に接着されるブロック」を表示**（地面まで範囲に入るのが分かる）。ログで判明した旧版（3.1.0）のクラッシュは既に修正済み |
 | v3.32.1 | **大きい船が見えなくなる不具合を修正**（ブロックとグルーをパケットで送るように）。組み立て時に船の中へ取り残される問題、近くの別の船を分解してしまう問題も修正 |
 | v3.32.0 | **接着剤を本家 0.5.x 仕様に**（始点→終点の範囲指定・左クリックで撤去・撤去は無料）。ブラシとは**スニーク＋右クリックで切替**。**増築で船体が動く**問題と、**分解時に草を潰す**問題を修正 |

@@ -137,5 +137,6 @@
   "screen.astranautics.glue_mode.range.desc": "Two clicks mark a box; what reaches an end is glued",
   "screen.astranautics.glue_mode.brush": "Brush",
   "screen.astranautics.glue_mode.brush.desc": "One click paints the blocks that touch it",
-  "screen.astranautics.glue_mode.hint": "Sneak + right-click to change - left-click a glued block to remove"
+  "screen.astranautics.glue_mode.hint": "Sneak + right-click to change - left-click a glued block to remove",
+  "message.astranautics.ship.left_behind": "%s block(s) stayed in the world: they are further than %s blocks from the switch, or past the %s block limit. Raise assemblyRadius / maxBlocks in the config."
 }
