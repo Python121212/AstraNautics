@@ -4,11 +4,14 @@ import com.astranautics.config.AstraConfig;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.AABB;
 import org.joml.Matrix3d;
 import org.joml.Quaterniond;
 import org.joml.Vector3d;
+
+import java.util.Map;
 
 /**
  * Forces that come from the medium a hull sits in: balloon lift, propeller thrust, water
@@ -405,13 +408,23 @@ public final class Aerodynamics {
 
         int total = 0;
         double submergedVolume = 0.0D;
+        double hullVolume = 0.0D;
         double sumX = 0.0D;
         double sumY = 0.0D;
         double sumZ = 0.0D;
-        for (BlockPos local : structure.surfaceVoxels()) {
+        // Every block of the hull, not just the outer shell: displacement is what the hull pushes
+        // aside, and a block inside a solid build pushes water aside just as much as one on its
+        // skin. Create: Aeronautics works block by block the same way.
+        for (Map.Entry<BlockPos, BlockState> entry : structure.voxels().entrySet()) {
+            BlockPos local = entry.getKey();
+            double blockVolume = VoxelShapes.volume(entry.getValue());
+            if (blockVolume <= 0.0D) {
+                continue;
+            }
             structure.localCenterRelativeToCom(local, world);
             rotation.transform(world).add(body.position);
             total++;
+            hullVolume += blockVolume;
             BlockPos at = BlockPos.containing(world.x, world.y, world.z);
             FluidState fluid = level.getFluidState(at);
             if (fluid.isEmpty() || !fluid.is(FluidTags.WATER)) {
@@ -428,7 +441,7 @@ public final class Aerodynamics {
             }
             // The deepest submerged voxel decides how much of the sealed air is in the water.
             contact.draft = Math.max(contact.draft, waterTop - (world.y - 0.5D));
-            submergedVolume += under;
+            submergedVolume += under * blockVolume;
             sumX += world.x * under;
             sumY += world.y * under;
             sumZ += world.z * under;
@@ -437,7 +450,8 @@ public final class Aerodynamics {
             return contact;
         }
         contact.volume = submergedVolume;
-        contact.fraction = total == 0 ? 0.0D : Math.min(1.0D, submergedVolume / total);
+        contact.fraction = hullVolume <= 0.0D ? 0.0D
+                : Math.min(1.0D, submergedVolume / hullVolume);
         contact.centroid.set(sumX / submergedVolume, sumY / submergedVolume,
                 sumZ / submergedVolume);
         return contact;

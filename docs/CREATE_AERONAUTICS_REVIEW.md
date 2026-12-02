@@ -798,3 +798,21 @@ v3.32.6 の連続浸水モデルで `FluidState#getHeight` をそのまま使っ
 * 状態表示に **密閉空気 N m³**（排水 N ブロック相当）を追加。浮かないときはここを見れば分かります。
 * テスト: `WaterModelTest` に「満水ブロックは 1 ブロック」「空洞は 0.5 ブロックで満額」
   「同じ殻でも空洞があれば浮き、詰まっていれば沈む」を追加。
+
+## 24. v3.32.8: 水の浮力を Create: Aeronautics の仕様に合わせる
+
+参照実装の水の浮力は **ブロック単位**です（Sable の物理が 1 ブロックずつ排水体積を持つ。
+深海 MOD の解説でも「Sable's own water buoyancy works block by block」と明記されています）。
+また本家は**中空部分を浮力に数えません**（「Aeronautics doesn't keep track of hollow portions of
+physics objects for the purpose of water buoyancy」）。
+
+v3.32.7 までは `surfaceVoxels()`（外殻だけ）を数えていたため、**中まで詰まった船の排水体積が
+実際より小さく**、木の船でも沈みやすい状態でした。
+
+* `measureWater` は **船体の全ボクセル**を走査し、`VoxelShapes.volume(state)`（当たり判定の体積:
+  フルブロック 1.0 / スラブ 0.5）を掛けて排水体積にします。
+* これで **ブロックの密度で浮き沈みが決まる**：板材 0.6・ガラス 0.8 は浮き、土 1.4・石 2.2 は沈む
+  （水 = 1.0）。本家の「ブロックの浮遊」と同じ考え方です。
+* `physics.waterRighting` の既定を **1.2 → 0** に。本家は船を勝手に水平へ戻しません
+  （深海 MOD が「潜水艦を水平に戻す」機能を**追加**していることからも、本家には無いと分かります）。
+* `physics.cavityBuoyancy`（既定 1.0）は本家に無い拡張なので、忠実に合わせたいときは `0`。

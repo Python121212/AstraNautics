@@ -3,7 +3,7 @@
 Minecraft **1.20.1 / Forge 47.x** の MOD です。ブロックで組んだ構造物を**そのまま剛体として
 切り離し、物理演算で動かします**（Create: Aeronautics / Valkyrien Skies 系）。
 
-- Mod ID `astranautics` / バージョン `3.32.7`
+- Mod ID `astranautics` / バージョン `3.32.8`
 - Minecraft `1.20.1`（`[1.20.1,1.21)`） / Forge `47.x` / Java 17 / **依存は Forge のみ**
 
 ![ブロックテクスチャ](docs/images/block_textures.png)
@@ -127,7 +127,7 @@ CI は GitHub Actions（`.github/workflows/build.yml` でコンパイル＋テ�
 | 分解したら空中に浮いた | 下にブロックがあると壊さないように**その上に設置**します。v3.32.5 以降は最大 64 ブロックまで上を探します |
 | 船が沈む（空洞があるのに浮かない） | `physics.cavityBuoyancy`（既定 1.0）と、素手右クリックの**密閉空気 m³** を確認。空洞は**水面が船体の中に入った時点**で排水として数えます（v3.32.7）。それでも沈むなら `physics.waterDensity` を上げる |
 | 海の上で船が小刻みに震える | v3.32.6 で修正（浮力をブロック単位→水面の割合で計算、上下動の減衰を強化）。まだ揺れるときは `physics.waterDrag` を 6 前後に |
-| 海の上で船が傾いたまま | v3.32.6 で `physics.waterRighting`（既定 1.2）を追加。`0` にすると傾いたまま浮きます |
+| 海の上で船が傾いたまま | Create: Aeronautics と同じく既定では傾いたままです（v3.32.8）。常に水平に戻したいときは `physics.waterRighting` を 1.0〜2.0 に |
 | 重い（FPS/TPS） | `physics.substeps` を 1、`collisions.shipVsShip` を切る、`physics.maxBlocks` を下げる |
 | 地面ごと巻き込まれる | スイッチを地面から離す。`assemblyRadius` / `maxBlocks` を下げる |
 | 物理化したのに元のブロックが残る | レバーから半径 `assemblyRadius`（既定 24）より遠い／`maxBlocks`（既定 1024）を超えたブロックは船に入らず世界に残ります。組み立て後に**残った数**がチャットに出るので、config で上限を上げてください |
@@ -141,6 +141,7 @@ CI は GitHub Actions（`.github/workflows/build.yml` でコンパイル＋テ�
 
 | 版 | 内容 |
 | --- | --- |
+| v3.32.8 | 水の浮力を **Create: Aeronautics と同じブロック単位**に（全ボクセル × 当たり判定の体積）。`waterRighting` 既定 0（本家同様、傾いたまま）、空洞は拡張設定 |
 | v3.32.7 | v3.32.6 で**浮いていた船が沈む**回帰を修正（満水ブロックを 0.875 で数えていた）＋**中の空洞で浮く**仕組みを明示（`cavityBuoyancy`、状態表示に空洞 m³） |
 | v3.32.6 | **海の上で船が安定**（水面で切れるブロックを割合で数え、上下動を強く減衰、`waterRighting` で水平に戻す） |
 | v3.32.5 | **傾いていても分解できる**（一番近い 90° に回して形を保ったまま戻す）。置き場所が塞がっていたら**空中に設置** |

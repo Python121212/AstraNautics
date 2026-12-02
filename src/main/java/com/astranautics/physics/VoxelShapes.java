@@ -55,6 +55,22 @@ public final class VoxelShapes {
         return box;
     }
 
+    /**
+     * How much water a block pushes aside, in blocks: the volume of its collision box.
+     *
+     * <p>A full block is 1.0, a slab 0.5, a thin plate almost nothing. This is the number
+     * Create: Aeronautics' physics uses for water buoyancy - it works block by block, so a hull
+     * floats or sinks on what its blocks are made of and how much of them is there, not on how
+     * the build is shaped.</p>
+     */
+    public static double volume(BlockState state) {
+        AABB box = collisionBox(state);
+        if (isEmpty(box)) {
+            return 0.0D;
+        }
+        return Math.max(0.0D, Math.min(1.0D, box.getXsize() * box.getYsize() * box.getZsize()));
+    }
+
     /** True when the state has no collision at all. */
     public static boolean isEmpty(BlockState state) {
         return isEmpty(collisionBox(state));
