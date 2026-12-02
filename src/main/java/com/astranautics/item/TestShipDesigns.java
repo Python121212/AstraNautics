@@ -19,7 +19,8 @@ import java.util.Set;
  * The ship a blank blueprint puts down: a finished, ready-to-sail test vessel.
  *
  * <p>It is a 7 x 13 wooden boat with two blocks of freeboard, a stone and iron keel (heavy on
- * purpose, so mass, ballast and buoyancy can be tested), a steam engine stoked and set to full
+ * purpose, so mass, ballast and buoyancy can be tested - but light enough that the boat floats
+ * with a dry deck), a steam engine stoked and set to full
  * throttle, a shaft and a four-sail propeller at the stern - so it <b>moves</b> the moment it is
  * placed - and a physics switch on the ballast floor to turn it back into blocks.</p>
  *
@@ -99,15 +100,15 @@ public final class TestShipDesigns {
                 .setValue(RotatedPillarBlock.AXIS, Direction.Axis.Z)
                 .setValue(SteamEngineBlock.LIT, Boolean.TRUE));
 
-        // Heavy keel: stone along the floor, iron forward. Deliberately heavy - the point of the
-        // test ship is that it has mass, sinks like a boat its size should, and needs the engine
-        // to move.
-        for (int x = 1; x < WIDTH - 1; x++) {
-            for (int z = 3; z < LENGTH - 2; z++) {
-                voxels.put(new BlockPos(x, 1, z), stone);
-            }
-            voxels.put(new BlockPos(x, 1, LENGTH - 2), iron);
+        // Heavy keel: one row of stone along the centre line, two blocks of iron forward. It is
+        // deliberately heavy - mass, ballast and waterline are what the test ship is for - but a
+        // full slab of stone made the whole boat heavier than the water it can push aside, and it
+        // went straight to the bottom. Stone is 2.2 and iron 6.0 against water's 1.0, so a row is
+        // enough to feel it while the boat still floats with a dry deck.
+        for (int z = 3; z < LENGTH - 2; z++) {
+            voxels.put(new BlockPos(WIDTH / 2, 1, z), stone);
         }
+        voxels.put(new BlockPos(WIDTH / 2, 1, LENGTH - 2), iron);
 
         // A switch on the ballast floor: right-click it and the hull goes back to blocks.
         voxels.put(new BlockPos(3, 2, 6), ModBlocks.PHYSICS_SWITCH.get().defaultBlockState());

@@ -8,6 +8,7 @@ import com.astranautics.physics.DissolvePlacement;
 import com.astranautics.physics.GlueCodec;
 import com.astranautics.physics.ShipStructure;
 import com.astranautics.physics.ShipStructureCodec;
+import com.astranautics.physics.VoxelShapes;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -24,6 +25,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
 
@@ -248,8 +250,26 @@ public class BlueprintItem extends Item {
             player.displayClientMessage(Component.translatable(
                             "message.astranautics.blueprint.placed", structure.voxels().size())
                     .withStyle(ChatFormatting.GRAY), false);
+            // Mass against what the hull can push aside: the number that says whether it floats.
+            player.displayClientMessage(Component.translatable("message.astranautics.blueprint.stats",
+                            String.format("%.1f", structure.getMass()),
+                            String.format("%.1f", displacement(structure)))
+                    .withStyle(structure.getMass() < displacement(structure)
+                            ? ChatFormatting.AQUA : ChatFormatting.RED), false);
         }
         return InteractionResult.CONSUME;
+    }
+
+    /**
+     * The most water a hull can push aside, in blocks: every block counts as its own volume.
+     * A hull floats while its mass is below this (water is 1.0 per block).
+     */
+    public static double displacement(ShipStructure structure) {
+        double volume = 0.0D;
+        for (BlockState state : structure.voxels().values()) {
+            volume += VoxelShapes.volume(state);
+        }
+        return volume;
     }
 
     @Override
