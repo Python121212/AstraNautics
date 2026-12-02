@@ -167,9 +167,10 @@ public class BlueprintItem extends Item {
         // be tried without building anything first.
         ShipStructure structure = designOf(stack);
         Set<BlockPos> glue = new LinkedHashSet<>();
+        Map<BlockPos, CompoundTag> extraData = new LinkedHashMap<>();
         boolean testShip = structure == null;
         if (testShip) {
-            TestShipDesigns.Design design = TestShipDesigns.boat();
+            TestShipDesigns.Design design = TestShipDesigns.engineShip();
             try {
                 structure = ShipStructure.of(design.voxels());
             } catch (RuntimeException exception) {
@@ -178,6 +179,7 @@ public class BlueprintItem extends Item {
                 return InteractionResult.CONSUME;
             }
             glue.addAll(design.glue());
+            extraData.putAll(design.data());
         }
         if (structure.voxels().size() > AstraConfig.MAX_BLOCKS.get()) {
             if (player != null) {
@@ -210,6 +212,8 @@ public class BlueprintItem extends Item {
         if (tag != null) {
             glue.addAll(GlueCodec.decodeCells(tag.getString(GLUE_TAG)));
         }
+        Map<BlockPos, CompoundTag> blockEntityData = new LinkedHashMap<>(storedData(tag));
+        blockEntityData.putAll(extraData);
 
         PhysicsShip ship;
         try {
@@ -221,7 +225,7 @@ public class BlueprintItem extends Item {
                 return InteractionResult.CONSUME;
             }
             ship.initialise(structure, worldCenter);
-            ship.setBlockEntityData(storedData(tag));
+            ship.setBlockEntityData(blockEntityData);
             ship.adoptGlue(glue);
             if (testShip) {
                 ship.setCustomName(Component.translatable("message.astranautics.blueprint.test_ship"));
