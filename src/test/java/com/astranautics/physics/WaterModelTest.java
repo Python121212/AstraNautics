@@ -100,7 +100,8 @@ class WaterModelTest {
         // every block pushes aside one block of water whatever the shape of the build.
         double gravity = 32.0D;
         double water = WaterModel.buoyancyImpulse(1.0D, 1.0D, gravity); // one submerged block
-        double weightOf = density -> density * gravity * WaterModel.TICK_SECONDS;
+        java.util.function.DoubleUnaryOperator weightOf =
+                density -> density * gravity * WaterModel.TICK_SECONDS;
 
         assertTrue(water > weightOf.apply(0.6D), "planks float");
         assertTrue(water > weightOf.apply(0.8D), "glass floats");
