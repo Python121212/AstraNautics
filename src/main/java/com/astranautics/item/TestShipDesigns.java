@@ -178,6 +178,7 @@ public final class TestShipDesigns {
         engineTag.putInt("Burn", 24000);
         data.put(engine, engineTag);
 
-        return new Design(voxels, glue, data);
+        return new Design(voxels, glue, data,
+                "message.astranautics.blueprint.test_ship");
     }
 }
