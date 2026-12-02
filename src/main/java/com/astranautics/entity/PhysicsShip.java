@@ -782,13 +782,14 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
                         DissolvePlacement.MAX_LIFT_FAR);
             }
             if (lift > 0) {
-                placement.replaceAll((cell, target) -> target.above(lift));
+                int raise = lift;
+                placement.replaceAll((cell, target) -> target.above(raise));
                 AstraNautics.LOGGER.info("[astranautics] hull {} restored {} blocks higher to keep "
-                        + "what was underneath", this.getId(), lift);
+                        + "what was underneath", this.getId(), raise);
             } else if (lift < 0) {
                 // Nowhere to put all of it: place what fits and drop the rest, as before.
                 AstraNautics.LOGGER.info("[astranautics] hull {} has no clear spot within {} blocks; "
-                        + "restoring what fits", this.getId(), DissolvePlacement.MAX_LIFT);
+                        + "restoring what fits", this.getId(), DissolvePlacement.MAX_LIFT_FAR);
             }
 
             for (Map.Entry<BlockPos, BlockState> entry : this.structure.voxels().entrySet()) {
@@ -848,6 +849,7 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             this.structure = null;
         }
         this.discard();
+        return turned;
     }
 
     @Override
