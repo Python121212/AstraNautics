@@ -13,6 +13,7 @@ import com.astranautics.item.ModItems;
 import com.astranautics.physics.Aerodynamics;
 import com.astranautics.physics.ContactCache;
 import com.astranautics.physics.EngineFuel;
+import com.astranautics.item.BlueprintItem;
 import com.astranautics.item.GlueItem;
 import com.astranautics.physics.GlueCodec;
 import com.astranautics.physics.HotAir;
@@ -249,6 +250,15 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
         this.entityData.define(DATA_QY, 0.0F);
         this.entityData.define(DATA_QZ, 0.0F);
         this.entityData.define(DATA_QW, 1.0F);
+    }
+
+    /** A copy of the block entity contents this hull carries (chests, signs, machines). */
+    public Map<BlockPos, CompoundTag> blockEntityData() {
+        Map<BlockPos, CompoundTag> copy = new LinkedHashMap<>();
+        for (Map.Entry<BlockPos, CompoundTag> entry : this.blockEntities.entrySet()) {
+            copy.put(entry.getKey(), entry.getValue().copy());
+        }
+        return copy;
     }
 
     /** Server-side: remember the block entity contents that travel with the hull. */
@@ -1036,6 +1046,17 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
 
         ItemStack stack = player.getItemInHand(hand);
         VoxelHit hit = this.raycastHull(player.getEyePosition(), player.getLookAngle());
+
+        if (!stack.isEmpty() && stack.is(ModItems.BLUEPRINT.get()) && player.isShiftKeyDown()) {
+            // Sneak + right-click with a blueprint: the design is copied off this hull.
+            int blocks = BlueprintItem.record(stack, this);
+            player.displayClientMessage(blocks > 0
+                    ? Component.translatable("message.astranautics.blueprint.recorded", blocks)
+                    .withStyle(ChatFormatting.AQUA)
+                    : Component.translatable("message.astranautics.blueprint.broken")
+                    .withStyle(ChatFormatting.RED), false);
+            return InteractionResult.CONSUME;
+        }
 
         // Glue holds the hull together: a stroke paints an area of cells, and every painted cell
         // sticks to the others within reach even when the blocks between them are gone. Handled here because a hull is an entity, so no block ever sees this click.

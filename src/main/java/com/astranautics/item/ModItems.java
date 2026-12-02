@@ -52,6 +52,9 @@ public class ModItems {
     public static final RegistryObject<Item> SAIL = ITEMS.register("sail",
             () -> new BlockItem(ModBlocks.SAIL.get(), new Item.Properties()));
 
+    /** A recorded ship design: right-click puts the ship down as a physical hull. */
+    public static final RegistryObject<Item> BLUEPRINT = ITEMS.register("blueprint", BlueprintItem::new);
+
     /** Glue for hull cells: keeps a hull in one piece across gaps. */
     public static final RegistryObject<Item> GLUE = ITEMS.register("glue", GlueItem::new);
 
