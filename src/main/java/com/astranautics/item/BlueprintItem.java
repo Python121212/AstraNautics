@@ -139,10 +139,9 @@ public class BlueprintItem extends Item {
         Level level = context.getLevel();
         BlockPos at = context.getClickedPos().relative(context.getClickedFace());
         if (level.isClientSide) {
-            // Nothing to preview: a hull is a server-side body. Claim the click so the client does
-            // not swing the arm and try again.
-            return isEmpty(context.getItemInHand()) ? InteractionResult.PASS
-                    : InteractionResult.SUCCESS;
+            // Nothing to preview: a hull is a server-side body. Claim the click so the client
+            // does not swing the arm and try again.
+            return InteractionResult.SUCCESS;
         }
         return place(level, context.getPlayer(), context.getItemInHand(), at);
     }
@@ -151,8 +150,7 @@ public class BlueprintItem extends Item {
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
         if (level.isClientSide) {
-            return isEmpty(stack) ? InteractionResultHolder.pass(stack)
-                    : InteractionResultHolder.success(stack);
+            return InteractionResultHolder.success(stack);
         }
         Vec3 aim = player.getEyePosition().add(player.getLookAngle().scale(AIR_REACH));
         place(level, player, stack, BlockPos.containing(aim.x, aim.y, aim.z));
@@ -165,13 +163,21 @@ public class BlueprintItem extends Item {
         if (!(level instanceof ServerLevel serverLevel)) {
             return InteractionResult.PASS;
         }
+        // A blank blueprint is the test ship: a finished boat, ready to sail, so the physics can
+        // be tried without building anything first.
         ShipStructure structure = designOf(stack);
-        if (structure == null) {
-            if (player != null) {
-                player.displayClientMessage(Component.translatable(
-                        "message.astranautics.blueprint.empty").withStyle(ChatFormatting.YELLOW), false);
+        Set<BlockPos> glue = new LinkedHashSet<>();
+        boolean testShip = structure == null;
+        if (testShip) {
+            TestShipDesigns.Design design = TestShipDesigns.boat();
+            try {
+                structure = ShipStructure.of(design.voxels());
+            } catch (RuntimeException exception) {
+                AstraNautics.LOGGER.error("[astranautics] the built-in test ship could not be built",
+                        exception);
+                return InteractionResult.CONSUME;
             }
-            return InteractionResult.CONSUME;
+            glue.addAll(design.glue());
         }
         if (structure.voxels().size() > AstraConfig.MAX_BLOCKS.get()) {
             if (player != null) {
@@ -201,7 +207,6 @@ public class BlueprintItem extends Item {
         BlockPos base = corner.above(lift);
 
         CompoundTag tag = stack.getTag();
-        Set<BlockPos> glue = new LinkedHashSet<>();
         if (tag != null) {
             glue.addAll(GlueCodec.decodeCells(tag.getString(GLUE_TAG)));
         }
@@ -218,6 +223,9 @@ public class BlueprintItem extends Item {
             ship.initialise(structure, worldCenter);
             ship.setBlockEntityData(storedData(tag));
             ship.adoptGlue(glue);
+            if (testShip) {
+                ship.setCustomName(Component.translatable("message.astranautics.blueprint.test_ship"));
+            }
         } catch (RuntimeException exception) {
             AstraNautics.LOGGER.error("[astranautics] a blueprint could not build its ship at {}",
                     base, exception);
@@ -244,8 +252,10 @@ public class BlueprintItem extends Item {
     public void appendHoverText(ItemStack stack, Level level, List<Component> tooltip,
                                 TooltipFlag flag) {
         if (isEmpty(stack)) {
+            tooltip.add(Component.translatable("tooltip.astranautics.blueprint.test_ship")
+                    .withStyle(ChatFormatting.AQUA));
             tooltip.add(Component.translatable("tooltip.astranautics.blueprint.empty")
-                    .withStyle(ChatFormatting.GRAY));
+                    .withStyle(ChatFormatting.DARK_GRAY));
             return;
         }
         tooltip.add(Component.translatable("tooltip.astranautics.blueprint.design",
