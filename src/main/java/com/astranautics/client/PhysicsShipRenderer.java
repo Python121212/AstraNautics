@@ -24,6 +24,9 @@ import org.joml.Quaterniond;
 import org.joml.Quaternionf;
 import org.joml.Vector3d;
 
+import java.util.ArrayList;
+import java.util.List;
+
 
 /**
  * Renders a physics ship by drawing every voxel with the ship's orientation.
@@ -32,8 +35,18 @@ public class PhysicsShipRenderer extends EntityRenderer<PhysicsShip> {
     private static final ResourceLocation FALLBACK_TEXTURE =
             new ResourceLocation("minecraft", "textures/block/stone.png");
 
+    /** Baked hulls, so a frame is a few draw calls instead of one per block. */
+    private final HullMeshes meshes = new HullMeshes();
+    /** The propellers of the structure the arrows were last worked out for. */
+    private ShipStructure arrowStructure;
+    private List<ThrustArrow> arrows = List.of();
+
     public PhysicsShipRenderer(EntityRendererProvider.Context context) {
         super(context);
+    }
+
+    /** Where one propeller pushes, and how brightly to draw it. */
+    private record ThrustArrow(BlockPos cell, Direction facing, boolean powered) {
     }
 
     /**
@@ -45,19 +58,18 @@ public class PhysicsShipRenderer extends EntityRenderer<PhysicsShip> {
      */
     private void renderThrustArrows(ShipStructure structure, Vector3d centerOfMass,
                                     PoseStack poseStack, MultiBufferSource bufferSource) {
-        if (structure.thrusters().isEmpty() && !hasAnyPropeller(structure)) {
-            return;
+        if (this.arrows.isEmpty()) {
+            if (structure.thrusters().isEmpty()) {
+                return;
+            }
         }
         VertexConsumer lines = bufferSource.getBuffer(RenderType.lines());
         Matrix4f matrix = poseStack.last().pose();
 
-        for (BlockPos local : structure.surfaceVoxels()) {
-            BlockState state = structure.voxels().get(local);
-            if (state == null || !(state.getBlock() instanceof PropellerBlock)) {
-                continue;
-            }
-            Direction facing = state.getValue(PropellerBlock.FACING);
-            boolean powered = state.getValue(PropellerBlock.POWERED);
+        for (ThrustArrow arrow : this.arrows) {
+            BlockPos local = arrow.cell();
+            Direction facing = arrow.facing();
+            boolean powered = arrow.powered();
             double dx = facing.getStepX();
             double dz = facing.getStepZ();
 
@@ -140,13 +152,29 @@ public class PhysicsShipRenderer extends EntityRenderer<PhysicsShip> {
         minecraft.renderBuffers().crumblingBufferSource().endBatch();
     }
 
-    private static boolean hasAnyPropeller(ShipStructure structure) {
-        for (BlockState state : structure.voxels().values()) {
-            if (state.getBlock() instanceof PropellerBlock) {
-                return true;
+    /**
+     * The propellers of a hull, worked out once per structure.
+     *
+     * <p>This used to scan every voxel of the hull once per frame just to find out whether there
+     * was anything to draw, which on a large ship is thousands of map lookups per frame for a list
+     * that only changes when the hull does.</p>
+     */
+    private List<ThrustArrow> arrowsOf(ShipStructure structure) {
+        if (this.arrowStructure != structure) {
+            List<ThrustArrow> found = new ArrayList<>();
+            for (BlockPos local : structure.surfaceVoxels()) {
+                BlockState state = structure.voxels().get(local);
+                if (state == null || !(state.getBlock() instanceof PropellerBlock)) {
+                    continue;
+                }
+                found.add(new ThrustArrow(local,
+                        state.getValue(PropellerBlock.FACING),
+                        state.getValue(PropellerBlock.POWERED)));
             }
+            this.arrows = found;
+            this.arrowStructure = structure;
         }
-        return false;
+        return this.arrows;
     }
 
     private static void arrowLine(VertexConsumer lines, Matrix4f matrix,
@@ -188,27 +216,34 @@ public class PhysicsShipRenderer extends EntityRenderer<PhysicsShip> {
         poseStack.mulPose(new Quaternionf((float) orientation.x, (float) orientation.y,
                 (float) orientation.z, (float) orientation.w));
 
-        // Only surface voxels can be seen - rendering the interior would multiply the
-        // draw calls of a solid structure for pixels that are always hidden.
-        for (BlockPos local : structure.surfaceVoxels()) {
-            BlockState state = structure.voxels().get(local);
-            if (state == null) {
-                continue;
+        // The hull is baked into buffers once and then drawn with a handful of calls. That is the
+        // whole cost of a frame for a large ship; drawing block by block costs one draw call and
+        // hundreds of bytes per block, every frame. If baking is unavailable the old path runs.
+        if (!this.meshes.draw(entity, structure, centerOfMass, packedLight, poseStack)) {
+            // Only surface voxels can be seen - rendering the interior would multiply the
+            // draw calls of a solid structure for pixels that are always hidden.
+            for (BlockPos local : structure.surfaceVoxels()) {
+                BlockState state = structure.voxels().get(local);
+                if (state == null) {
+                    continue;
+                }
+                poseStack.pushPose();
+                poseStack.translate(
+                        local.getX() + 0.5D - centerOfMass.x,
+                        local.getY() + 0.5D - centerOfMass.y,
+                        local.getZ() + 0.5D - centerOfMass.z);
+                poseStack.translate(-0.5D, -0.5D, -0.5D);
+                dispatcher.renderSingleBlock(state, poseStack, bufferSource,
+                        packedLight, OverlayTexture.NO_OVERLAY);
+                poseStack.popPose();
             }
-            poseStack.pushPose();
-            poseStack.translate(
-                    local.getX() + 0.5D - centerOfMass.x,
-                    local.getY() + 0.5D - centerOfMass.y,
-                    local.getZ() + 0.5D - centerOfMass.z);
-            poseStack.translate(-0.5D, -0.5D, -0.5D);
-            dispatcher.renderSingleBlock(state, poseStack, bufferSource,
-                    packedLight, OverlayTexture.NO_OVERLAY);
-            poseStack.popPose();
         }
 
         this.renderCracks(entity, structure, centerOfMass, poseStack);
 
+        this.arrowsOf(structure);
         this.renderThrustArrows(structure, centerOfMass, poseStack, bufferSource);
+        this.meshes.prune(entity.level());
 
         poseStack.popPose();
         super.render(entity, entityYaw, partialTick, poseStack, bufferSource, packedLight);
