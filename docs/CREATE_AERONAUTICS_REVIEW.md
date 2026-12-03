@@ -915,3 +915,22 @@ v3.34.0 の「鉄の船」は**撤回**しました。鉄 2,900 ブロックの�
 の成分ごとの max で決めます。屋根のある船は外の光で描かれ、日陰や夜はそのまま暗くなります
 （明るさの**レベル**を焼くので、昼夜の変化はライトマップ側で自動的に反映されます）。
 メッシュ経路・ブロック単位経路の両方が同じ明るさを使います。
+
+## 32. v3.35.2: VBO ベイク描画を既定 off に
+
+ユーザーの実機（Android / ZalithLauncher）で、`client.meshHulls = true` の船体が**真っ黒**に描かれ、
+false にすると正常でした。手元にクライアント実行環境が無いため原因を特定できていません。
+
+* `RenderType.solid()` の `setupRenderState()` → `VertexBuffer.bind()` →
+  `drawWithShader(pose, projection, RenderSystem.getShader())` → `clearRenderState()` という
+  バニラの即時描画（`RenderType.end()` / `BufferUploader`）と同じ手順を踏んでおり、
+  頂点データも同じ `renderSingleBlock` から作っているため、**差分の説明がついていません**。
+* 疑わしいのは (1) ブロックシェーダが読む 3 つのテクスチャ（アトラス / オーバーレイ / ライトマップ）の
+  うち、`RenderType` が束ねるのはアトラスだけである点、(2) VAO の属性レイアウト。
+  そこで v3.35.2 では描画直前にアトラス・オーバーレイ・ライトマップを明示的に束ね、
+  `format.setupBufferState()` で属性を貼り直すようにしました。
+* ただし**検証できない以上、既定は安全側**に倒し、`client.meshHulls` の既定を `false` にしました。
+  失敗時は従来どおり自動でブロック単位描画へ落ちます。
+* あわせて**ブロック単位描画**を高速化: 船ごとに `HullDrawList`（`BlockState[]` と
+  「重心からの相対座標」の `double[]`）を作り、毎フレームの map 参照・`BlockPos` アクセス・
+  `getCenterOfMass()` のアロケーションを無くしました。

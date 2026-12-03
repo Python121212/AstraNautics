@@ -329,11 +329,11 @@ public final class AstraConfig {
 
         builder.comment("Client rendering").push("client");
         MESH_HULLS = builder
-                .comment("Bake each hull into graphics buffers instead of drawing it block by",
-                        "block. A frame then costs a few draw calls whatever the size of the ship,",
-                        "which is what keeps large hulls playable on a phone. Turn this off if a",
-                        "hull ever draws wrong: the old path is slower but always right.")
-                .define("meshHulls", true);
+                .comment("Experimental: bake each hull into graphics buffers instead of drawing it",
+                        "block by block. On some devices the baked hulls come out black, so this is",
+                        "off by default and the hull is drawn block by block, which is always right.",
+                        "Turn it on to try it; the renderer falls back on its own if it fails.")
+                .define("meshHulls", false);
         builder.pop();
 
         SPEC = builder.build();
