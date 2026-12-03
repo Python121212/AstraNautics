@@ -14,6 +14,7 @@ public final class AstraConfig {
 
     // Client rendering
     public static final ForgeConfigSpec.BooleanValue MESH_HULLS;
+    public static final ForgeConfigSpec.IntValue HULL_RENDER_DISTANCE;
 
     // Interaction
     public static final ForgeConfigSpec.DoubleValue PUNCH_SPEED;
@@ -334,6 +335,11 @@ public final class AstraConfig {
                         "off by default and the hull is drawn block by block, which is always right.",
                         "Turn it on to try it; the renderer falls back on its own if it fails.")
                 .define("meshHulls", false);
+        HULL_RENDER_DISTANCE = builder
+                .comment("Hulls further away than this (in blocks) are not drawn at all. Ships cost",
+                        "per frame in proportion to their blocks, so on a weak device lowering",
+                        "this is the cheapest way to get frames back. 0 draws every hull.")
+                .defineInRange("hullRenderDistance", 96, 0, 512);
         builder.pop();
 
         SPEC = builder.build();

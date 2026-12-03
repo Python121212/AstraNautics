@@ -6,6 +6,7 @@ import com.astranautics.block.entity.PhysicsSwitchBlockEntity;
 import com.astranautics.block.entity.ShipAssembler;
 import com.astranautics.config.AstraConfig;
 import com.astranautics.entity.PhysicsShip;
+import com.astranautics.physics.PerfStats;
 import com.astranautics.physics.ShipWorld;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.context.CommandContext;
@@ -44,7 +45,54 @@ public final class AstraCommands {
                 .then(Commands.literal("diag").executes(AstraCommands::diagnose))
                 .then(Commands.literal("watch").executes(AstraCommands::watch))
                 .then(Commands.literal("pieces").executes(AstraCommands::pieces))
-                .then(Commands.literal("resplit").executes(AstraCommands::resplit)));
+                .then(Commands.literal("resplit").executes(AstraCommands::resplit))
+                .then(Commands.literal("perf").executes(AstraCommands::perf)));
+    }
+
+    /**
+     * {@code /astranautics perf} - what the simulation is costing, in milliseconds.
+     *
+     * <p>"It feels heavy" is hard to act on. This prints the moving average of the whole ship pass
+     * per tick, the worst tick since the server started, and the three most expensive hulls, so a
+     * slow ship can be found instead of guessed at. A tick is 50 ms; anything in the low
+     * milliseconds here is not what is making the game slow.</p>
+     */
+    private static int perf(CommandContext<CommandSourceStack> context) {
+        ServerPlayer player = context.getSource().getPlayer();
+        List<Component> lines = new ArrayList<>();
+        lines.add(header("AstraNautics performance"));
+        lines.add(Component.literal(String.format(java.util.Locale.ROOT,
+                        "physics: %.3f ms/tick (peak %.3f) over %d ticks",
+                        PerfStats.averageMs(), PerfStats.peakMs(), PerfStats.ticks()))
+                .withStyle(ChatFormatting.AQUA));
+        lines.add(Component.literal("ships: " + PerfStats.ships() + " (awake " + PerfStats.awake()
+                        + ", sleeping " + PerfStats.sleeping() + "), " + PerfStats.voxels()
+                        + " blocks")
+                .withStyle(ChatFormatting.GRAY));
+        lines.add(Component.literal("a tick is 50 ms: this is "
+                        + String.format(java.util.Locale.ROOT, "%.1f%%",
+                        PerfStats.averageMs() / 50.0D * 100.0D) + " of it")
+                .withStyle(ChatFormatting.DARK_GRAY));
+
+        if (player != null && player.level() instanceof ServerLevel level) {
+            List<PhysicsShip> ships = new ArrayList<>(ShipWorld.ships(level));
+            ships.sort((a, b) -> Double.compare(b.getTickCostMs(), a.getTickCostMs()));
+            for (int i = 0; i < Math.min(3, ships.size()); i++) {
+                PhysicsShip ship = ships.get(i);
+                lines.add(Component.literal(String.format(java.util.Locale.ROOT,
+                                "  #%d %.3f ms/tick, %d blocks, %s",
+                                ship.getId(), ship.getTickCostMs(), ship.getBlockCount(),
+                                ship.isSleeping() ? "sleeping" : "awake"))
+                        .withStyle(ChatFormatting.DARK_AQUA));
+            }
+            lines.add(Component.literal("client side: /astranautics cperf")
+                    .withStyle(ChatFormatting.GRAY));
+        }
+
+        for (Component line : lines) {
+            context.getSource().sendSuccess(() -> line, false);
+        }
+        return 1;
     }
 
     private static int diagnose(CommandContext<CommandSourceStack> context) {

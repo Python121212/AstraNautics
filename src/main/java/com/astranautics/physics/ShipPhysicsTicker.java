@@ -28,8 +28,10 @@ public final class ShipPhysicsTicker {
 
         List<PhysicsShip> ships = ShipWorld.ships(level);
         if (ships.isEmpty()) {
+            PerfStats.recordTick(0.0D, 0, 0, 0, 0);
             return;
         }
+        long started = System.nanoTime();
 
         // Copy: resolving contacts may discard ships (e.g. a ship falling out of the world).
         List<PhysicsShip> snapshot = new ArrayList<>(ships);
@@ -77,5 +79,16 @@ public final class ShipPhysicsTicker {
                 }
             }
         }
+
+        int awake = 0;
+        int voxels = 0;
+        for (PhysicsShip ship : snapshot) {
+            if (!ship.isSleeping()) {
+                awake++;
+            }
+            voxels += ship.getBlockCount();
+        }
+        PerfStats.recordTick((System.nanoTime() - started) * 1.0E-6D, snapshot.size(), awake,
+                snapshot.size() - awake, voxels);
     }
 }

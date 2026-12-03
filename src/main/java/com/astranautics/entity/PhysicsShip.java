@@ -231,6 +231,8 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
 
     // Sleeping (perf): a settled ship skips the solver until something wakes it.
     private boolean sleeping;
+    /** Moving average of how long this hull's own tick costs, in milliseconds. */
+    private double tickCostMs;
     private int sleepTicks;
 
     // Client-side interpolation of the orientation
@@ -299,6 +301,16 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
 
     public boolean isSleeping() {
         return sleeping;
+    }
+
+    /** Moving average of the time this hull's tick costs, in milliseconds. */
+    public double getTickCostMs() {
+        return this.tickCostMs;
+    }
+
+    /** Blocks in this hull (0 when it has no structure). */
+    public int getBlockCount() {
+        return this.structure == null ? 0 : this.structure.voxels().size();
     }
 
     public void wake() {
@@ -514,6 +526,7 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
             this.splitCheckPending = false;
             this.splitIfDisconnected(level);
         }
+        long started = System.nanoTime();
         try {
             this.tickServerUnsafe(level);
         } catch (Exception exception) {
@@ -527,6 +540,9 @@ public class PhysicsShip extends Entity implements IEntityAdditionalSpawnData {
                 AstraNautics.LOGGER.error("[astranautics] dissolving the broken ship failed too", nested);
                 this.discard();
             }
+        } finally {
+            double millis = (System.nanoTime() - started) * 1.0E-6D;
+            this.tickCostMs = this.tickCostMs == 0.0D ? millis : this.tickCostMs * 0.95D + millis * 0.05D;
         }
     }
 
