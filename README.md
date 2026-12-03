@@ -153,6 +153,7 @@ CI は GitHub Actions（`.github/workflows/build.yml` でコンパイル＋テ�
 
 | 版 | 内容 |
 | --- | --- |
+| v3.35.4 | **起動時クラッシュ修正**: クライアントコマンド登録（`RegisterClientCommandsEvent`）を MOD バスに置いていたため Forge が MOD の読み込みを拒否していた → ゲームバス専用クラス `ClientCommands` に分離 |
 | v3.35.3 | **計測コマンド** `/astranautics perf`（物理 ms/tick・重い船ベスト3）と `/astranautics cperf`（描画 ms/隻/フレーム）。`client.hullRenderDistance`（既定 96、それより遠い船は描かない）を追加 |
 | v3.35.2 | VBO ベイク描画を**既定 off**（一部端末で真っ黒になるため）。ブロック単位描画側を高速化（船ごとの描画リストを flatten して毎フレームの map 参照を廃止）。明るさは船体の真上から取る |
 | v3.35.1 | 船が**真っ黒**に描かれるのを修正。船の明るさは重心（＝船体の内側）の光で計算されていたため、甲板のある船はスカイライト 0 ＝ほぼ黒でした。**船体の真上の光**を使うように変更 |
