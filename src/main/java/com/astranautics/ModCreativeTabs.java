@@ -12,6 +12,9 @@ import net.minecraftforge.registries.RegistryObject;
 /**
  * Dedicated creative tab so the mod does not depend on Forge's
  * per-version "add to vanilla tab" event API.
+ *
+ * <p>Three things, in the order they are used: glue to mark the cells that hold together, the
+ * switch to make the structure physical, the blueprint to put a finished test hull down.</p>
  */
 public class ModCreativeTabs {
     public static final DeferredRegister<CreativeModeTab> CREATIVE_MODE_TABS =
@@ -22,20 +25,8 @@ public class ModCreativeTabs {
                     .title(Component.translatable("itemGroup.astranautics"))
                     .icon(() -> new ItemStack(ModItems.PHYSICS_SWITCH.get()))
                     .displayItems((params, output) -> {
-                        output.accept(ModItems.PHYSICS_SWITCH.get());
-                        output.accept(ModItems.BALLOON.get());
-                        output.accept(ModItems.HOT_AIR_BURNER.get());
-                        output.accept(ModItems.PROPELLER.get());
-                        output.accept(ModItems.STEAM_ENGINE.get());
-                        output.accept(ModItems.SHAFT.get());
-                        output.accept(ModItems.COGWHEEL.get());
-                        output.accept(ModItems.FLYWHEEL.get());
-                        output.accept(ModItems.YAW_ROTATOR.get());
-                        output.accept(ModItems.PITCH_ROTATOR.get());
-                        output.accept(ModItems.ANCHOR.get());
-                        output.accept(ModItems.HOOK.get());
-                        output.accept(ModItems.SAIL.get());
                         output.accept(ModItems.GLUE.get());
+                        output.accept(ModItems.PHYSICS_SWITCH.get());
                         output.accept(ModItems.BLUEPRINT.get());
                     })
                     .build());

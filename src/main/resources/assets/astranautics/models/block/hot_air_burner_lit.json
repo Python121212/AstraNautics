@@ -1,8 +1,0 @@
-{
-  "parent": "minecraft:block/cube_bottom_top",
-  "textures": {
-    "top": "astranautics:block/hot_air_burner_top_lit",
-    "side": "astranautics:block/hot_air_burner_side_lit",
-    "bottom": "astranautics:block/hot_air_burner_side"
-  }
-}
