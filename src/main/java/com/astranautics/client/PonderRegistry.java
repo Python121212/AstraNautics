@@ -20,18 +20,6 @@ public final class PonderRegistry {
 
     static {
         register("physics_switch", ModItems.PHYSICS_SWITCH.get(), 3);
-        register("balloon", ModItems.BALLOON.get(), 2);
-        register("hot_air_burner", ModItems.HOT_AIR_BURNER.get(), 2);
-        register("propeller", ModItems.PROPELLER.get(), 2);
-        register("steam_engine", ModItems.STEAM_ENGINE.get(), 2);
-        register("shaft", ModItems.SHAFT.get(), 2);
-        register("cogwheel", ModItems.COGWHEEL.get(), 2);
-        register("flywheel", ModItems.FLYWHEEL.get(), 2);
-        register("yaw_rotator", ModItems.YAW_ROTATOR.get(), 2);
-        register("pitch_rotator", ModItems.PITCH_ROTATOR.get(), 2);
-        register("anchor", ModItems.ANCHOR.get(), 2);
-        register("hook", ModItems.HOOK.get(), 2);
-        register("sail", ModItems.SAIL.get(), 2);
         register("glue", ModItems.GLUE.get(), 2);
     }
 
