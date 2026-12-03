@@ -88,6 +88,8 @@ CI は GitHub Actions（`.github/workflows/build.yml` でコンパイル＋テ�
 | `/astranautics pieces` | 船ごとに `blocks= / pieces= / faces= / glue= / aligned=`。`faces=` は面だけの連結数 |
 | `/astranautics resplit` | 近くの船をその場で再検査して、分かれているものを分割 |
 | `/astranautics watch` | 揺れの切り分け（プレイヤーY と船Y のどちらが動いているか） |
+| `/astranautics perf` | **物理が 1 tick あたり何 ms 使っているか**（平均・ピーク）と、重い船ベスト 3 |
+| `/astranautics cperf` | **描画が 1 フレームあたり何 ms 使っているか**（船体 1 隻あたり） |
 
 ## 設定（`config/astranautics-common.toml`）
 
@@ -104,6 +106,7 @@ CI は GitHub Actions（`.github/workflows/build.yml` でコンパイル＋テ�
 | `aerodynamics.balloonLiftPerVolume` | 2.0 | 気球 1 m³ あたりの浮力 |
 | `hook.maxMass` | 120 | フックで吊れる質量の上限 |
 
+| `client.hullRenderDistance` | 96 | これより遠い船は**描画しない**（0 で無制限）。重い端末は 64 などに |
 | `client.meshHulls` | false | **実験的**: 船体をベイクした VBO で描く。端末によっては真っ黒になるため既定 off（v3.35.2） |
 
 ほかにも `[sleeping]`（省電力）、`[aerodynamics]`、`[engines]`、`[rotators]`、`[wings]` があります。
@@ -135,7 +138,7 @@ CI は GitHub Actions（`.github/workflows/build.yml` でコンパイル＋テ�
 | 船が沈む（空洞があるのに浮かない） | `physics.cavityBuoyancy`（既定 1.0）と、素手右クリックの**密閉空気 m³** を確認。空洞は**水面が船体の中に入った時点**で排水として数えます（v3.32.7）。それでも沈むなら `physics.waterDensity` を上げる |
 | 海の上で船が小刻みに震える | v3.32.6 で修正（浮力をブロック単位→水面の割合で計算、上下動の減衰を強化）。まだ揺れるときは `physics.waterDrag` を 6 前後に |
 | 海の上で船が傾いたまま | Create: Aeronautics と同じく既定では傾いたままです（v3.32.8）。常に水平に戻したいときは `physics.waterRighting` を 1.0〜2.0 に |
-| 重い（FPS/TPS） | まず v3.35.0 以降か確認（描画は船体ベイク済み）。それでも重いときは `physics.substeps` を 1、`collisions.shipVsShip` を切る、`physics.maxBlocks` を下げる |
+| 重い（FPS/TPS） | まず `/astranautics perf` と `/astranautics cperf` で**本当に船が原因か**を確認。船が原因なら `client.hullRenderDistance` を下げる。それでも重いときは `physics.substeps` を 1、`collisions.shipVsShip` を切る、`physics.maxBlocks` を下げる |
 | 船が真っ黒 | v3.35.2 以降は既定でブロック単位描画なので起きません。`client.meshHulls = true` にすると再発する端末があります（実験的機能） |
 | 船が描画されない／崩れて見える | `client.meshHulls = false` にすると旧来の描画に戻ります（ログに `baked hull rendering is off` が出ていれば自動で戻っています） |
 | 地面ごと巻き込まれる | スイッチを地面から離す。`assemblyRadius` / `maxBlocks` を下げる |
@@ -150,6 +153,7 @@ CI は GitHub Actions（`.github/workflows/build.yml` でコンパイル＋テ�
 
 | 版 | 内容 |
 | --- | --- |
+| v3.35.3 | **計測コマンド** `/astranautics perf`（物理 ms/tick・重い船ベスト3）と `/astranautics cperf`（描画 ms/隻/フレーム）。`client.hullRenderDistance`（既定 96、それより遠い船は描かない）を追加 |
 | v3.35.2 | VBO ベイク描画を**既定 off**（一部端末で真っ黒になるため）。ブロック単位描画側を高速化（船ごとの描画リストを flatten して毎フレームの map 参照を廃止）。明るさは船体の真上から取る |
 | v3.35.1 | 船が**真っ黒**に描かれるのを修正。船の明るさは重心（＝船体の内側）の光で計算されていたため、甲板のある船はスカイライト 0 ＝ほぼ黒でした。**船体の真上の光**を使うように変更 |
 | v3.35.0 | **軽量化**: 船体を**ベイクした描画バッファ（VBO）で一括描画**（ブロックごとの描画をやめた）。プロペラ矢印の毎フレーム全走査も廃止。設計図（鉄の船）は撤回、`maxBlocks` 既定を 1024 に戻した |

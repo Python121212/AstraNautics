@@ -934,3 +934,18 @@ false にすると正常でした。手元にクライアント実行環境が�
 * あわせて**ブロック単位描画**を高速化: 船ごとに `HullDrawList`（`BlockState[]` と
   「重心からの相対座標」の `double[]`）を作り、毎フレームの map 参照・`BlockPos` アクセス・
   `getCenterOfMass()` のアロケーションを無くしました。
+
+## 33. v3.35.3: 重さを測れるようにする
+
+「全体的に重い」という報告に対して、まず**この MOD が原因かどうか**を切り分けられるようにしました。
+
+* `physics/PerfStats.java`: `ShipPhysicsTicker` が船のパス全体（空間インデックス更新・船同士・
+  エンティティ衝突・各船の tick）を `nanoTime` で測り、指数移動平均とピーク、船数・起きている数・
+  寝ている数・総ブロック数を保持。
+* `PhysicsShip` は自分の tick の所要時間も EMA で持ち、`/astranautics perf` が**重い船ベスト 3**を出す。
+  「どの船が重いのか」を勘で探さなくて済みます。
+* `client/ClientPerfStats.java` + `/astranautics cperf`: `PhysicsShipRenderer.render` の 1 回ぶん
+  （＝船体 1 隻・1 フレーム）の所要時間を EMA とピークで表示。クライアント専用コマンドとして
+  `RegisterClientCommandsEvent` に登録しているので、専用サーバーでは読み込まれません。
+* `client.hullRenderDistance`（既定 96、0 で無制限）: これより遠い船は**描画しない**。
+  船の描画コストはブロック数に比例するので、弱い端末ではこれが一番効きます。

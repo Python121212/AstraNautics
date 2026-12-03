@@ -6,6 +6,7 @@ import com.astranautics.physics.HullCracks;
 import com.astranautics.physics.ShipStructure;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.astranautics.config.AstraConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.block.BlockRenderDispatcher;
@@ -21,6 +22,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.client.model.data.ModelData;
 import org.joml.Matrix4f;
 import org.joml.Quaterniond;
@@ -288,6 +290,18 @@ public class PhysicsShipRenderer extends EntityRenderer<PhysicsShip> {
             return;
         }
 
+        int renderDistance = AstraConfig.HULL_RENDER_DISTANCE.get();
+        if (renderDistance > 0) {
+            Vec3 camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+            if (camera.distanceToSqr(entity.getX(), entity.getY(), entity.getZ())
+                    > (double) renderDistance * renderDistance) {
+                // Far enough away that the hull is a speck: drawing thousands of blocks for it is
+                // the single most expensive thing this mod does on a weak device.
+                return;
+            }
+        }
+
+        long started = System.nanoTime();
         BlockRenderDispatcher dispatcher = Minecraft.getInstance().getBlockRenderer();
         Quaterniond orientation = entity.getRenderOrientation(partialTick);
         Vector3d centerOfMass = structure.getCenterOfMass();
@@ -326,5 +340,7 @@ public class PhysicsShipRenderer extends EntityRenderer<PhysicsShip> {
 
         poseStack.popPose();
         super.render(entity, entityYaw, partialTick, poseStack, bufferSource, packedLight);
+        ClientPerfStats.recordHull((System.nanoTime() - started) * 1.0E-6D,
+                structure.voxels().size());
     }
 }
