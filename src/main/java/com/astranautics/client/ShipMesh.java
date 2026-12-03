@@ -8,6 +8,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexBuffer;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.block.BlockRenderDispatcher;
@@ -39,6 +40,8 @@ final class ShipMesh implements AutoCloseable {
     private static final int MIN_CAPACITY = 1 << 12;
 
     private final Map<RenderType, VertexBuffer> layers = new LinkedHashMap<>();
+    /** The format the vertices were written in, needed to re-point the attributes when drawing. */
+    private VertexFormat format;
 
     private ShipMesh() {
     }
@@ -90,6 +93,7 @@ final class ShipMesh implements AutoCloseable {
             if (rendered == null) {
                 continue;
             }
+            mesh.format = rendered.drawState().format();
             VertexBuffer buffer = new VertexBuffer(VertexBuffer.Usage.STATIC);
             buffer.bind();
             try {
@@ -117,6 +121,18 @@ final class ShipMesh implements AutoCloseable {
             type.setupRenderState();
             try {
                 entry.getValue().bind();
+                // The block shader samples three textures: the block atlas, the overlay (which
+                // decides how much of the vertex colour survives) and the lightmap. RenderType
+                // only binds the first, and the other two are whatever was drawn before us.
+                Minecraft minecraft = Minecraft.getInstance();
+                RenderSystem.setShaderTexture(0, TextureAtlas.LOCATION_BLOCKS);
+                minecraft.gameRenderer.overlayTexture().setupOverlayColor();
+                minecraft.gameRenderer.lightTexture().turnOnLightLayer();
+                if (this.format != null) {
+                    // Give the bound buffer object its own attribute layout back, in case another
+                    // draw changed the layout this object was uploaded with.
+                    this.format.setupBufferState();
+                }
                 entry.getValue().drawWithShader(modelView, projection, RenderSystem.getShader());
             } finally {
                 VertexBuffer.unbind();

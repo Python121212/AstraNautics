@@ -28,7 +28,9 @@ import org.joml.Quaternionf;
 import org.joml.Vector3d;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 
 /**
@@ -40,6 +42,61 @@ public class PhysicsShipRenderer extends EntityRenderer<PhysicsShip> {
 
     /** Baked hulls, so a frame is a few draw calls instead of one per block. */
     private final HullMeshes meshes = new HullMeshes();
+    /** Flattened draw lists, one per hull, so a frame does no map lookups. */
+    private final Map<Integer, HullDrawList> drawLists =
+            new LinkedHashMap<Integer, HullDrawList>(16, 0.75F, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<Integer, HullDrawList> eldest) {
+                    return this.size() > 8;
+                }
+            };
+
+    /**
+     * The blocks of one hull in flat arrays: state, and centre relative to the centre of mass.
+     *
+     * <p>Walking the structure's map every frame means a hash lookup and a handful of BlockPos
+     * accessor calls per voxel; on a hull of a few thousand blocks that is the bulk of the time
+     * the renderer spends before it even starts drawing. The list only changes when the hull
+     * does.</p>
+     */
+    private static final class HullDrawList {
+        final ShipStructure structure;
+        final BlockState[] states;
+        final double[] offsets;
+
+        HullDrawList(ShipStructure structure) {
+            Vector3d centerOfMass = structure.getCenterOfMass();
+            int count = structure.surfaceVoxels().size();
+            this.structure = structure;
+            this.states = new BlockState[count];
+            this.offsets = new double[count * 3];
+            int index = 0;
+            for (BlockPos local : structure.surfaceVoxels()) {
+                BlockState state = structure.voxels().get(local);
+                if (state == null || state.isAir()) {
+                    continue;
+                }
+                this.states[index] = state;
+                this.offsets[index * 3] = local.getX() - centerOfMass.x;
+                this.offsets[index * 3 + 1] = local.getY() - centerOfMass.y;
+                this.offsets[index * 3 + 2] = local.getZ() - centerOfMass.z;
+                index++;
+            }
+        }
+
+        int size() {
+            return this.states.length;
+        }
+    }
+
+    private HullDrawList drawList(PhysicsShip entity, ShipStructure structure) {
+        HullDrawList list = this.drawLists.get(entity.getId());
+        if (list == null || list.structure != structure) {
+            list = new HullDrawList(structure);
+            this.drawLists.put(entity.getId(), list);
+        }
+        return list;
+    }
     /** The propellers of the structure the arrows were last worked out for. */
     private ShipStructure arrowStructure;
     private List<ThrustArrow> arrows = List.of();
@@ -246,17 +303,15 @@ public class PhysicsShipRenderer extends EntityRenderer<PhysicsShip> {
         if (!this.meshes.draw(entity, structure, centerOfMass, light, poseStack)) {
             // Only surface voxels can be seen - rendering the interior would multiply the
             // draw calls of a solid structure for pixels that are always hidden.
-            for (BlockPos local : structure.surfaceVoxels()) {
-                BlockState state = structure.voxels().get(local);
+            HullDrawList list = this.drawList(entity, structure);
+            for (int i = 0; i < list.size(); i++) {
+                BlockState state = list.states[i];
                 if (state == null) {
                     continue;
                 }
                 poseStack.pushPose();
-                poseStack.translate(
-                        local.getX() + 0.5D - centerOfMass.x,
-                        local.getY() + 0.5D - centerOfMass.y,
-                        local.getZ() + 0.5D - centerOfMass.z);
-                poseStack.translate(-0.5D, -0.5D, -0.5D);
+                poseStack.translate(list.offsets[i * 3], list.offsets[i * 3 + 1],
+                        list.offsets[i * 3 + 2]);
                 dispatcher.renderSingleBlock(state, poseStack, bufferSource,
                         light, OverlayTexture.NO_OVERLAY);
                 poseStack.popPose();

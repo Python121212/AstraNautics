@@ -104,7 +104,7 @@ CI は GitHub Actions（`.github/workflows/build.yml` でコンパイル＋テ�
 | `aerodynamics.balloonLiftPerVolume` | 2.0 | 気球 1 m³ あたりの浮力 |
 | `hook.maxMass` | 120 | フックで吊れる質量の上限 |
 
-| `client.meshHulls` | true | 船体を**ベイクした VBO** で描く（v3.35.0）。false で旧来のブロック単位描画 |
+| `client.meshHulls` | false | **実験的**: 船体をベイクした VBO で描く。端末によっては真っ黒になるため既定 off（v3.35.2） |
 
 ほかにも `[sleeping]`（省電力）、`[aerodynamics]`、`[engines]`、`[rotators]`、`[wings]` があります。
 
@@ -136,7 +136,7 @@ CI は GitHub Actions（`.github/workflows/build.yml` でコンパイル＋テ�
 | 海の上で船が小刻みに震える | v3.32.6 で修正（浮力をブロック単位→水面の割合で計算、上下動の減衰を強化）。まだ揺れるときは `physics.waterDrag` を 6 前後に |
 | 海の上で船が傾いたまま | Create: Aeronautics と同じく既定では傾いたままです（v3.32.8）。常に水平に戻したいときは `physics.waterRighting` を 1.0〜2.0 に |
 | 重い（FPS/TPS） | まず v3.35.0 以降か確認（描画は船体ベイク済み）。それでも重いときは `physics.substeps` を 1、`collisions.shipVsShip` を切る、`physics.maxBlocks` を下げる |
-| 船が真っ黒 | v3.35.1 で修正（明るさを船体の真上から取るように）。まだ暗いときは `client.meshHulls = false` で切り分け |
+| 船が真っ黒 | v3.35.2 以降は既定でブロック単位描画なので起きません。`client.meshHulls = true` にすると再発する端末があります（実験的機能） |
 | 船が描画されない／崩れて見える | `client.meshHulls = false` にすると旧来の描画に戻ります（ログに `baked hull rendering is off` が出ていれば自動で戻っています） |
 | 地面ごと巻き込まれる | スイッチを地面から離す。`assemblyRadius` / `maxBlocks` を下げる |
 | 物理化したのに元のブロックが残る | レバーから半径 `assemblyRadius`（既定 24）より遠い／`maxBlocks`（既定 1024）を超えたブロックは船に入らず世界に残ります。組み立て後に**残った数**がチャットに出るので、config で上限を上げてください |
@@ -150,6 +150,7 @@ CI は GitHub Actions（`.github/workflows/build.yml` でコンパイル＋テ�
 
 | 版 | 内容 |
 | --- | --- |
+| v3.35.2 | VBO ベイク描画を**既定 off**（一部端末で真っ黒になるため）。ブロック単位描画側を高速化（船ごとの描画リストを flatten して毎フレームの map 参照を廃止）。明るさは船体の真上から取る |
 | v3.35.1 | 船が**真っ黒**に描かれるのを修正。船の明るさは重心（＝船体の内側）の光で計算されていたため、甲板のある船はスカイライト 0 ＝ほぼ黒でした。**船体の真上の光**を使うように変更 |
 | v3.35.0 | **軽量化**: 船体を**ベイクした描画バッファ（VBO）で一括描画**（ブロックごとの描画をやめた）。プロペラ矢印の毎フレーム全走査も廃止。設計図（鉄の船）は撤回、`maxBlocks` 既定を 1024 に戻した |
 | v3.34.0 | ~~2 つ目の設計図「設計図（鉄の船）」~~（v3.35.0 で撤回。鉄 2,900 ブロックの船は重すぎた） |
