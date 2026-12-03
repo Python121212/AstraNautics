@@ -11,13 +11,16 @@ import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.block.BlockRenderDispatcher;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
+import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.resources.model.ModelBakery;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import net.minecraftforge.client.model.data.ModelData;
 import org.joml.Matrix4f;
 import org.joml.Quaterniond;
@@ -200,6 +203,26 @@ public class PhysicsShipRenderer extends EntityRenderer<PhysicsShip> {
         return FALLBACK_TEXTURE;
     }
 
+    /**
+     * The light a hull should be drawn with.
+     *
+     * <p>Vanilla samples an entity's light at its own position, which for a ship is its centre of
+     * mass - inside the hull. A hull with a deck over that point has no sky light there, so every
+     * block was lit as if it were sealed in a box and the whole ship came out black. The blocks a
+     * player sees are the outside ones, so the light just above the hull's top is the one that
+     * belongs to them; the hull's own light is kept when it is brighter (a ship in a lit hold).</p>
+     */
+    private static int hullLight(PhysicsShip entity, int packedLight) {
+        net.minecraft.world.level.Level level = entity.level();
+        AABB box = entity.getBoundingBox();
+        BlockPos above = BlockPos.containing(
+                box.getCenter().x, box.maxY + 0.25D, box.getCenter().z);
+        int outside = net.minecraft.client.renderer.LevelRenderer.getLightColor(level, above);
+        int block = Math.max(LightTexture.block(packedLight), LightTexture.block(outside));
+        int sky = Math.max(LightTexture.sky(packedLight), LightTexture.sky(outside));
+        return LightTexture.pack(block, sky);
+    }
+
     @Override
     public void render(PhysicsShip entity, float entityYaw, float partialTick, PoseStack poseStack,
                        MultiBufferSource bufferSource, int packedLight) {
@@ -211,6 +234,7 @@ public class PhysicsShipRenderer extends EntityRenderer<PhysicsShip> {
         BlockRenderDispatcher dispatcher = Minecraft.getInstance().getBlockRenderer();
         Quaterniond orientation = entity.getRenderOrientation(partialTick);
         Vector3d centerOfMass = structure.getCenterOfMass();
+        int light = hullLight(entity, packedLight);
 
         poseStack.pushPose();
         poseStack.mulPose(new Quaternionf((float) orientation.x, (float) orientation.y,
@@ -219,7 +243,7 @@ public class PhysicsShipRenderer extends EntityRenderer<PhysicsShip> {
         // The hull is baked into buffers once and then drawn with a handful of calls. That is the
         // whole cost of a frame for a large ship; drawing block by block costs one draw call and
         // hundreds of bytes per block, every frame. If baking is unavailable the old path runs.
-        if (!this.meshes.draw(entity, structure, centerOfMass, packedLight, poseStack)) {
+        if (!this.meshes.draw(entity, structure, centerOfMass, light, poseStack)) {
             // Only surface voxels can be seen - rendering the interior would multiply the
             // draw calls of a solid structure for pixels that are always hidden.
             for (BlockPos local : structure.surfaceVoxels()) {
@@ -234,7 +258,7 @@ public class PhysicsShipRenderer extends EntityRenderer<PhysicsShip> {
                         local.getZ() + 0.5D - centerOfMass.z);
                 poseStack.translate(-0.5D, -0.5D, -0.5D);
                 dispatcher.renderSingleBlock(state, poseStack, bufferSource,
-                        packedLight, OverlayTexture.NO_OVERLAY);
+                        light, OverlayTexture.NO_OVERLAY);
                 poseStack.popPose();
             }
         }

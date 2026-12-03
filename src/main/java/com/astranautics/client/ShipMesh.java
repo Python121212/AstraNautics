@@ -110,6 +110,8 @@ final class ShipMesh implements AutoCloseable {
     void draw(PoseStack poseStack) {
         Matrix4f modelView = poseStack.last().pose();
         Matrix4f projection = RenderSystem.getProjectionMatrix();
+        // Whatever drew before us may have left a tint set; a hull is never tinted.
+        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
         for (Map.Entry<RenderType, VertexBuffer> entry : this.layers.entrySet()) {
             RenderType type = entry.getKey();
             type.setupRenderState();
