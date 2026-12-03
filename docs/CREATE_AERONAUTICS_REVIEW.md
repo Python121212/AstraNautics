@@ -949,3 +949,16 @@ false にすると正常でした。手元にクライアント実行環境が�
   `RegisterClientCommandsEvent` に登録しているので、専用サーバーでは読み込まれません。
 * `client.hullRenderDistance`（既定 96、0 で無制限）: これより遠い船は**描画しない**。
   船の描画コストはブロック数に比例するので、弱い端末ではこれが一番効きます。
+
+## 34. v3.35.4: クライアントコマンドはゲームバスに置く
+
+v3.35.3 は起動しませんでした。`AstraClientEvents` は `bus = MOD` の購読クラスなのに、
+`RegisterClientCommandsEvent`（＝**ゲームバス**のイベント）を購読するメソッドを足してしまい、
+Forge が「この引数は `IModBusEvent` ではない」として MOD 全体の読み込みを拒否していました
+（`/astranautics cperf` は自分で登録したイベントなので気づかず、起動時に落ちる形で出ました）。
+
+修正は購読クラスの分離そのものです: `client/ClientCommands`（`bus = FORGE`, `value = CLIENT`）に
+`RegisterClientCommandsEvent` だけを置き、`AstraClientEvents` は
+`EntityRenderersEvent.RegisterRenderers` と `FMLClientSetupEvent` だけに戻しました。
+**ビルドが通ることと起動することが別**であることの実例なので、MOD バスの購読メソッドを足すときは
+引数の型が `IModBusEvent` の子孫かを必ず確認します。
