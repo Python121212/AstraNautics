@@ -100,11 +100,9 @@ public final class ShipManager {
             }
         }
 
-        // 2 tick ごとに姿勢を同期（帯域節約・docs/DESIGN.md §3.5）
-        if (tickCounter % 2 == 0) {
-            for (Ship ship : ships.values()) {
-                ModNetwork.toLevel(level, new ShipUpdatePacket(ship));
-            }
+        // 毎 tick 姿勢を同期（2 tick 間隔だとクライアント補間がカクつく）
+        for (Ship ship : ships.values()) {
+            ModNetwork.toLevel(level, new ShipUpdatePacket(ship));
         }
     }
 }

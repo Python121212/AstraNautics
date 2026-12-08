@@ -72,6 +72,8 @@ public final class Ship {
     private int settledTicks;
     /** 直近に取得した足元の地形高さ（デバッグ用）。 */
     private double groundHeight = Double.NaN;
+    /** 接地に使う底面ブロック（最小 Y 層）。 */
+    private final java.util.List<BlockPos> bottomBlocks = new java.util.ArrayList<>();
 
     public Ship(int id, Map<BlockPos, BlockState> blocks, BlockPos originBlock, Vec3 origin, Quaternionf rotation) {
         this.id = id;
@@ -130,6 +132,30 @@ public final class Ship {
         } else {
             this.localMin = new Vec3(minX, minY, minZ);
             this.localMax = new Vec3(maxX, maxY, maxZ);
+        }
+
+        // 接地判定に使う底面（最小 Y 層）のブロック
+        bottomBlocks.clear();
+        if (!blocks.isEmpty()) {
+            int bottomY = Integer.MAX_VALUE;
+            for (BlockPos p : blocks.keySet()) {
+                bottomY = Math.min(bottomY, p.getY());
+            }
+            for (BlockPos p : blocks.keySet()) {
+                if (p.getY() == bottomY) {
+                    bottomBlocks.add(p);
+                }
+            }
+            // 接触点が多すぎると重いので最大 16 点に間引く
+            if (bottomBlocks.size() > 16) {
+                java.util.List<BlockPos> sampled = new java.util.ArrayList<>(16);
+                int step = Math.max(1, bottomBlocks.size() / 16);
+                for (int i = 0; i < bottomBlocks.size() && sampled.size() < 16; i += step) {
+                    sampled.add(bottomBlocks.get(i));
+                }
+                bottomBlocks.clear();
+                bottomBlocks.addAll(sampled);
+            }
         }
 
         // 慣性テンソル: 1m 立方体の自己慣性 + 平行軸の定理
@@ -404,22 +430,11 @@ public final class Ship {
         position = position.add(velocity.scale(dt));
 
         integrateRotation(dt);
-        resolveTerrainCollision(level);
-        applyGroundLevelling(dt);
+        int contacts = solveContacts(level, dt);
+        onGround = contacts > 0;
         settle();
     }
 
-    /**
-     * 接地中の姿勢復元。
-     *
-     * <p>面で支えられているはずの構造体が「片隅だけで傾いたまま静止」すると
-     * 浮いているように見える。接地中は上方向をワールドの上へ戻す復元トルクを
-     * 与えて、平らに落ち着かせる（Phase 0 の近似）。</p>
-     */
-    private void applyGroundLevelling(double dt) {
-        if (!onGround || angularVelocity.lengthSqr() > 4.0) {
-            return;
-        }
         Vec3 up = rotateToWorld(new Vec3(0.0, 1.0, 0.0));
         Vec3 axis = up.cross(new Vec3(0.0, 1.0, 0.0));
         double sin = axis.length();
@@ -444,14 +459,16 @@ public final class Ship {
             settledTicks = 0;
             return;
         }
-        // 地面との摩擦（並進）
-        velocity = new Vec3(velocity.x * 0.82, 0.0, velocity.z * 0.82);
+        // 地面との摩擦（水平のみ）。垂直は接触ソルバのばね・ダンパに任せる
+        velocity = new Vec3(velocity.x * 0.82, velocity.y, velocity.z * 0.82);
+        angularVelocity = angularVelocity.scale(0.9);
 
-        if (velocity.lengthSqr() < 4.0e-4 && angularVelocity.lengthSqr() < 4.0e-4) {
-            velocity = Vec3.ZERO;
-            angularVelocity = Vec3.ZERO;
+        boolean slow = velocity.lengthSqr() < 4.0e-4 && angularVelocity.lengthSqr() < 4.0e-4;
+        if (slow) {
             settledTicks++;
             if (settledTicks >= 10) {
+                velocity = new Vec3(0.0, velocity.y, 0.0);
+                angularVelocity = Vec3.ZERO;
                 sleeping = true;
             }
         } else {
@@ -504,25 +521,79 @@ public final class Ship {
         rotation.premul(delta).normalize();
     }
 
-    private void resolveTerrainCollision(ServerLevel level) {
-        double ground = terrainHeight(level);
-        double lowest = lowestPoint();
-        this.groundHeight = ground;
-
-        if (Double.isNaN(ground)) {
-            onGround = false;
-            return;
+    /**
+     * 接触点ソルバ（支承）。
+     *
+     * <p>底面ブロック 1 つずつを接触点として、めり込み量に比例するばね力と
+     * 速度に比例する減衰力を法線方向に与える。点ごとに力を加えるので、
+     * 片側だけ接地していれば自然に傾き、平らなら平らに落ち着く。
+     * 位置を直接書き換えないため動きが滑らかになる。</p>
+     *
+     * @return 接触点の数
+     */
+    private int solveContacts(ServerLevel level, double dt) {
+        int count = bottomBlocks.size();
+        if (count == 0) {
+            return 0;
         }
 
-        if (lowest < ground) {
-            position = position.add(0.0, ground - lowest, 0.0);
-            if (velocity.y < 0.0) {
-                velocity = new Vec3(velocity.x * 0.7, 0.0, velocity.z * 0.7);
+        double stiffness = mass * 900.0 / count;
+        double damping = 2.0 * Math.sqrt(stiffness * mass) * 0.7 / count;
+
+        int contacts = 0;
+        double deepest = 0.0;
+
+        for (BlockPos block : bottomBlocks) {
+            Vec3 point = toWorld(blockBottomCenter(block));
+            BlockPos column = BlockPos.containing(point.x, point.y, point.z);
+            if (!level.hasChunkAt(column)) {
+                continue;
             }
-            onGround = true;
-        } else {
-            onGround = false;
+            double ground = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                    column.getX(), column.getZ());
+            this.groundHeight = ground;
+
+            double penetration = ground - point.y;
+            if (penetration <= 0.0) {
+                continue;
+            }
+            contacts++;
+            deepest = Math.max(deepest, penetration);
+
+            Vec3 r = point.subtract(position);
+            Vec3 pointVelocity = velocity.add(angularVelocity.cross(r));
+            double normalForce = stiffness * penetration - damping * pointVelocity.y;
+            if (normalForce <= 0.0) {
+                continue;
+            }
+            applyImpulseAt(new Vec3(0.0, normalForce * dt, 0.0), point);
         }
+
+        // 大きくめり込んだ場合だけ位置補正（トンネリング対策）
+        if (deepest > 0.4) {
+            position = position.add(0.0, deepest - 0.4, 0.0);
+        }
+
+        return contacts;
+    }
+
+    /** 底面ブロックの底面中心（ローカル空間 [m]）。 */
+    private Vec3 blockBottomCenter(BlockPos pos) {
+        return new Vec3(
+                pos.getX() + 0.5 - comLocal.x,
+                pos.getY() - comLocal.y,
+                pos.getZ() + 0.5 - comLocal.z);
+    }
+
+    /** 点にインパルスを与える（クランプなし・内部用）。 */
+    private void applyImpulseAt(Vec3 impulse, Vec3 worldPoint) {
+        velocity = velocity.add(impulse.scale(1.0 / mass));
+        Vec3 r = worldPoint.subtract(position);
+        Vec3 torqueWorld = r.cross(impulse);
+        Vec3 torqueLocal = rotateToLocal(torqueWorld);
+        Vector3f t = new Vector3f((float) torqueLocal.x, (float) torqueLocal.y, (float) torqueLocal.z);
+        inverseInertia.transform(t);
+        angularVelocity = angularVelocity.add(rotateToWorld(new Vec3(t.x, t.y, t.z)));
     }
 
     /** 構造体の最も低い点のワールド Y [m]。 */
@@ -537,37 +608,21 @@ public final class Ship {
         return lowest;
     }
 
-    /** 足元の地形の高さ。チャンクが無ければ NaN。 */
-    private double terrainHeight(ServerLevel level) {
-        double highest = -Double.MAX_VALUE;
-        boolean any = false;
-
-        double[][] samples = {
-                {localMin.x, localMin.z}, {localMax.x, localMin.z},
-                {localMin.x, localMax.z}, {localMax.x, localMax.z},
-                {(localMin.x + localMax.x) * 0.5, (localMin.z + localMax.z) * 0.5}
-        };
-        for (double[] sample : samples) {
-            Vec3 w = toWorld(new Vec3(sample[0] - comLocal.x, localMin.y - comLocal.y, sample[1] - comLocal.z));
-            BlockPos p = BlockPos.containing(w.x, w.y, w.z);
-            if (!level.hasChunkAt(p)) {
+    /** いま接地しているか（スリープ中の起床判定用）。 */
+    private boolean stillSupported(ServerLevel level) {
+        for (BlockPos block : bottomBlocks) {
+            Vec3 point = toWorld(blockBottomCenter(block));
+            BlockPos column = BlockPos.containing(point.x, point.y, point.z);
+            if (!level.hasChunkAt(column)) {
                 continue;
             }
-            highest = Math.max(highest,
-                    level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, p.getX(), p.getZ()));
-            any = true;
+            double ground = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                    column.getX(), column.getZ());
+            if (ground - point.y > -0.06) {
+                return true;
+            }
         }
-        return any ? highest : Double.NaN;
-    }
-
-    /** スリープ中でも「まだ支えられているか」を確認する。 */
-    private boolean stillSupported(ServerLevel level) {
-        double ground = terrainHeight(level);
-        if (Double.isNaN(ground)) {
-            return false;
-        }
-        double gap = lowestPoint() - ground;
-        return Math.abs(gap) <= 0.05;
+        return false;
     }
 
     // ------------------------------------------------------------------
