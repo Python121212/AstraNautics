@@ -1,0 +1,29 @@
+# Gradle
+.gradle/
+build/
+out/
+classes/
+*.class
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.eclipse/
+.settings/
+.project
+.classpath
+.vscode/
+
+# Minecraft
+run/
+run-data/
+src/generated/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
