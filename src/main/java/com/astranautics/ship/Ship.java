@@ -1,6 +1,5 @@
 package com.astranautics.ship;
 
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -69,7 +68,7 @@ public final class Ship {
 
     public Ship(int id, Map<BlockPos, BlockState> blocks, BlockPos originBlock, Vec3 origin, Quaternionf rotation) {
         this.id = id;
-        this.blocks = Collections.unmodifiableMap(new LinkedHashMap<>(blocks));
+        this.blocks = new LinkedHashMap<>(blocks);
         this.originBlock = originBlock;
         rebuild();
         this.rotation = new Quaternionf(rotation).normalize();
@@ -213,6 +212,38 @@ public final class Ship {
     public Vec3 carryFromPrevious(Vec3 worldPoint) {
         Vec3 local = applyInverse(prevRotation, prevPosition, worldPoint);
         return apply(rotation, position, local);
+    }
+
+    /** ワールドのブロック座標 → 構造体ローカルのブロック座標。 */
+    public BlockPos toLocalBlock(BlockPos worldPos) {
+        Vec3 local = toLocal(Vec3.atCenterOf(worldPos));
+        return BlockPos.containing(local.x + comLocal.x, local.y + comLocal.y, local.z + comLocal.z);
+    }
+
+    /** そのローカル座標のブロックが、既存ブロックに面で接しているか。 */
+    public boolean isAdjacentToStructure(BlockPos localPos) {
+        for (net.minecraft.core.Direction direction : net.minecraft.core.Direction.values()) {
+            if (blocks.containsKey(localPos.relative(direction))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 構造体にブロックを追加する（建て増し）。
+     *
+     * <p>重心が動くぶん、ワールド上のブロック位置が変わらないように {@code position} を補正する。</p>
+     */
+    public void addLocalBlock(BlockPos localPos, BlockState state) {
+        if (blocks.containsKey(localPos) || state.isAir()) {
+            return;
+        }
+        Vec3 oldCom = comLocal;
+        blocks.put(localPos, state);
+        rebuild();
+        Vec3 comDelta = comLocal.subtract(oldCom);
+        position = position.add(rotate(rotation, comDelta));
     }
 
     /** 方向ベクトルをローカル → ワールドへ回転する。 */

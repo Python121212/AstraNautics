@@ -31,6 +31,7 @@
 | 1 | Create Aeronautics Wiki (Miraheze) | https://createaeronautics.miraheze.org/wiki/Main_Page | ブロック単位の仕様。Simulated / Aeronautics / Offroad の各要素 |
 | 2 | Minecraft Guides — Create Aeronautics | https://www.minecraft-guides.com/mod/create-aeronautics/ | 実プレイ検証済みの数値（RPM / SU / kpg / 揚力 / 限界高度）と組み立て手順 |
 | 3 | Pixly — How to play Create Aeronautics | https://pixly.gg/blog/how-to-play-create-aeronautics/ | 物理・揚力・推力・操縦の挙動を簡潔にまとめた解説 |
+| 4 | YouTube — 【MOD紹介】Create Aeronautics 初心者向け解説（めねず） | https://youtu.be/PHzuKFBk9SA | 物理演算コアの実演（レバー操作 / 建て増し / 分裂 / 持ち上げ / 各機能ブロック） |
 
 補足資料（必要に応じて）:
 

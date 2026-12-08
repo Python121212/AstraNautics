@@ -64,6 +64,11 @@ public final class ShipManager {
         return ship;
     }
 
+    /** ブロック構成が変わった構造体を、クライアントへ丸ごと送り直す。 */
+    public void syncFull(Ship ship) {
+        ModNetwork.toLevel(level, new ShipCreatePacket(ship, level.dimension().location()));
+    }
+
     public Ship get(int id) {
         return ships.get(id);
     }

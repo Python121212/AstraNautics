@@ -22,7 +22,7 @@ Create や Create Aeronautics、Sable は**使用しません**（設計のみ�
 
 ## ダウンロード
 
-**v0.4.0（Phase 0 / 専用タブ + 組立器 + 当たり判定）**
+**v0.5.0（Phase 0 / 組立器 + 当たり判定 + 建て増し）**
 
 https://github.com/Python121212/AstraNautics/releases/latest
 
@@ -48,6 +48,7 @@ https://github.com/Python121212/AstraNautics/releases/latest
 | **構造体を左クリック（叩く）** | 叩いた点にインパルス。押される／重心から外れると回る |
 | `/astranautics unassemble` | 近くの構造体を強制的にブロックへ戻す |
 | `/astranautics info` | 質量・高度・速度を表示 |
+| 構造体に接してブロックを置く | **建て増し**：置いたブロックが構造体の一部になり、一緒に動く |
 
 構造体には**当たり判定**があり、上に立てる・横から押される・めり込むと押し出されます。
 
@@ -59,6 +60,7 @@ https://github.com/Python121212/AstraNautics/releases/latest
 - [x] 高さ **1,504**（`-64` 〜 `1,440`）のテスト用ディメンション `astranautics:space`
 - [x] **専用クリエイティブタブ + 組立器（Assembler）** → v0.3.0
 - [x] **当たり判定・打撃インパルス・再クリックで解体** → v0.4.0
+- [x] **建て増し**（構造体に接してブロックを置くと、そのまま構造体の一部になる）→ v0.5.0
 - [x] **動く構造体（サブレベル）基盤** → v0.2.0
   - 剛体（質量・慣性テンソル・姿勢クォータニオン）
   - 指数大気モデル（SI）と重力の逆二乗則
