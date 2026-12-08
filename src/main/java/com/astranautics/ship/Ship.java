@@ -412,7 +412,7 @@ public final class Ship {
         // 地面との摩擦（並進）
         velocity = new Vec3(velocity.x * 0.82, 0.0, velocity.z * 0.82);
 
-        if (velocity.lengthSquared() < 4.0e-4 && angularVelocity.lengthSquared() < 4.0e-4) {
+        if (velocity.lengthSqr() < 4.0e-4 && angularVelocity.lengthSqr() < 4.0e-4) {
             velocity = Vec3.ZERO;
             angularVelocity = Vec3.ZERO;
             sleeping = true;
@@ -432,7 +432,7 @@ public final class Ship {
         double damping = onGround ? 5.0 : 0.8;
         double factor = Math.max(0.0, 1.0 - damping * dt);
         angularVelocity = angularVelocity.scale(factor);
-        if (angularVelocity.lengthSquared() < 1.0e-5) {
+        if (angularVelocity.lengthSqr() < 1.0e-5) {
             angularVelocity = Vec3.ZERO;
         }
 
