@@ -518,24 +518,51 @@ public final class Ship {
         rotation.premul(delta).normalize();
     }
 
+    /** 接触判定に使う点の半径 [m]（点を小さな球として扱う）。 */
+    private static final double CONTACT_RADIUS = 0.02;
+
     /**
      * 接触点を作る。
      *
-     * <p>形状 AABB の 8 隅を必ず含める。構造体が傾くと最下点は「ローカルな底面」から
-     * 角へ移るため、底面積だけで判定すると胴体が地面に沈む。8 隅を常に評価することで
-     * どんな姿勢でもめり込みを検出できる。加えて底面ブロック中心も使い、平らな接地での
-     * 安定性を上げる。</p>
+     * <p>形状 AABB の 8 隅・12 辺の中点・底面ブロック中心。<br>
+     * 傾くと最下点は角へ移るので、隅を必ず含める。壁・崖への横方向の食い込みも
+     * 検出できるよう、辺の中点も使う。</p>
      */
     private void rebuildContactPoints() {
         contactPoints.clear();
-        // 角はちょうどブロック境界にあるので、内側へ 1mm 寄せて列を取り違えないようにする
+        // 角はちょうどブロック境界にあるので、内側へ 1mm 寄せる
         double eps = 1.0e-3;
+        double x0 = localMin.x - comLocal.x + eps;
+        double x1 = localMax.x - comLocal.x - eps;
+        double y0 = localMin.y - comLocal.y + eps;
+        double y1 = localMax.y - comLocal.y - eps;
+        double z0 = localMin.z - comLocal.z + eps;
+        double z1 = localMax.z - comLocal.z - eps;
+        double mx = (x0 + x1) * 0.5;
+        double my = (y0 + y1) * 0.5;
+        double mz = (z0 + z1) * 0.5;
+
+        // 8 隅
         for (int i = 0; i < 8; i++) {
-            double x = (i & 1) == 0 ? localMin.x + eps : localMax.x - eps;
-            double y = (i & 2) == 0 ? localMin.y + eps : localMax.y - eps;
-            double z = (i & 4) == 0 ? localMin.z + eps : localMax.z - eps;
-            contactPoints.add(new Vec3(x - comLocal.x, y - comLocal.y, z - comLocal.z));
+            contactPoints.add(new Vec3(
+                    (i & 1) == 0 ? x0 : x1,
+                    (i & 2) == 0 ? y0 : y1,
+                    (i & 4) == 0 ? z0 : z1));
         }
+        // 12 辺の中点
+        contactPoints.add(new Vec3(mx, y0, z0));
+        contactPoints.add(new Vec3(mx, y0, z1));
+        contactPoints.add(new Vec3(mx, y1, z0));
+        contactPoints.add(new Vec3(mx, y1, z1));
+        contactPoints.add(new Vec3(x0, my, z0));
+        contactPoints.add(new Vec3(x0, my, z1));
+        contactPoints.add(new Vec3(x1, my, z0));
+        contactPoints.add(new Vec3(x1, my, z1));
+        contactPoints.add(new Vec3(x0, y0, mz));
+        contactPoints.add(new Vec3(x1, y0, mz));
+        contactPoints.add(new Vec3(x0, y1, mz));
+        contactPoints.add(new Vec3(x1, y1, mz));
+        // 底面ブロック中心（板状の構造体の中央を支える）
         int limit = Math.min(bottomBlocks.size(), 8);
         for (int i = 0; i < limit; i++) {
             contactPoints.add(blockBottomCenter(bottomBlocks.get(i)));
@@ -543,11 +570,11 @@ public final class Ship {
     }
 
     /**
-     * 接触点ソルバ（支承）。
+     * 接触ソルバ（支承）。
      *
-     * <p>接触点ごとに、めり込み量に比例するばね力と速度に比例する減衰力を法線方向に与える。
-     * 点ごとに力を加えるので、片側だけ接地していれば自然に傾き、平らなら平らに落ち着く。
-     * 位置を直接書き換えないため動きが滑らかになる。</p>
+     * <p>接触点を小さな球とみなし、地形ブロックの衝突形状とのめり込みを
+     * <b>法線方向すべて</b>で解く。真下だけでなく横（崖・壁）からのめり込みも
+     * 押し戻すので、傾いた構造体が地面や壁に食い込まない。</p>
      *
      * @return 接触点の数
      */
@@ -557,7 +584,6 @@ public final class Ship {
             return 0;
         }
 
-        // 全体の剛性・減衰を接触点数で分配する（減衰比 0.7 の臨界減衰寄り）
         double totalStiffness = mass * 700.0;
         double stiffness = totalStiffness / count;
         double damping = 2.0 * Math.sqrt(totalStiffness * mass) * 0.7 / count;
@@ -565,52 +591,126 @@ public final class Ship {
 
         int contacts = 0;
         double deepest = 0.0;
-        double nearestGround = Double.NaN;
+        BlockPos.MutableBlockPos probe = new BlockPos.MutableBlockPos();
 
         for (Vec3 local : contactPoints) {
             Vec3 point = toWorld(local);
-            double ground = groundHeightAt(level, point);
-            if (Double.isNaN(ground)) {
-                continue;
+
+            // その点で最も深い接触だけを使う（同じ点で二重に力を入れない）
+            Vec3 bestNormal = null;
+            double bestPen = 0.0;
+
+            int bx0 = Mth.floor(point.x - CONTACT_RADIUS);
+            int bx1 = Mth.floor(point.x + CONTACT_RADIUS);
+            int by0 = Mth.floor(point.y - CONTACT_RADIUS);
+            int by1 = Mth.floor(point.y + CONTACT_RADIUS);
+            int bz0 = Mth.floor(point.z - CONTACT_RADIUS);
+            int bz1 = Mth.floor(point.z + CONTACT_RADIUS);
+
+            for (int bx = bx0; bx <= bx1; bx++) {
+                for (int by = by0; by <= by1; by++) {
+                    for (int bz = bz0; bz <= bz1; bz++) {
+                        probe.set(bx, by, bz);
+                        if (!level.hasChunkAt(probe)) {
+                            continue;
+                        }
+                        BlockState state = level.getBlockState(probe);
+                        if (state.isAir()) {
+                            continue;
+                        }
+                        net.minecraft.world.phys.shapes.VoxelShape shape =
+                                state.getCollisionShape(level, probe);
+                        if (shape.isEmpty()) {
+                            continue;
+                        }
+                        double[] hit = contact(point, shape.bounds().move(bx, by, bz));
+                        if (hit == null || hit[3] <= bestPen) {
+                            continue;
+                        }
+                        bestPen = hit[3];
+                        bestNormal = new Vec3(hit[0], hit[1], hit[2]);
+                    }
+                }
             }
-            if (Double.isNaN(nearestGround) || ground < nearestGround) {
-                nearestGround = ground;
-            }
-            double penetration = ground - point.y;
-            if (penetration <= 0.0) {
+
+            if (bestNormal == null) {
                 continue;
             }
             contacts++;
-            deepest = Math.max(deepest, penetration);
+            deepest = Math.max(deepest, bestPen);
 
             Vec3 r = point.subtract(position);
             Vec3 pointVelocity = velocity.add(angularVelocity.cross(r));
-            double normalForce = stiffness * penetration - damping * pointVelocity.y;
+            double vn = pointVelocity.dot(bestNormal);
+            double normalForce = stiffness * bestPen - damping * vn;
             if (normalForce <= 0.0) {
                 continue;
             }
             double impulse = Math.min(normalForce * dt, maxImpulse);
-            applyImpulseAt(new Vec3(0.0, impulse, 0.0), point);
+            applyImpulseAt(bestNormal.scale(impulse), point);
         }
 
-        this.groundHeight = nearestGround;
         this.maxPenetration = deepest;
+        this.groundHeight = groundHeightAt(level, toWorld(new Vec3(0.0, localMin.y - comLocal.y, 0.0)));
 
-        // 深くめり込んだときだけ位置補正（トンネリング対策）
-        if (deepest > 0.3) {
-            position = position.add(0.0, deepest - 0.3, 0.0);
+        // 深くめり込んだときだけ位置補正（抜け出せない状態の救済）
+        if (deepest > 0.35) {
+            position = position.add(0.0, deepest - 0.35, 0.0);
         }
 
         return contacts;
     }
 
     /**
-     * そのワールド座標の列の地面の高さ [m]（ブロックの上面）。
+     * 点（半径 {@link #CONTACT_RADIUS} の球）と箱の接触。
      *
-     * <p>ハイトマップではなく実際のブロック衝突形状を見る。ハーフブロック・
-     * 草の道・雪など高さが 1 でないブロックでも正しく接地できる。
-     * チャンクが未ロードなら {@link Double#NaN}。</p>
+     * @return {@code {nx, ny, nz, めり込み量}}、接触していなければ {@code null}
      */
+    private static double[] contact(Vec3 p, AABB box) {
+        double r = CONTACT_RADIUS;
+        double cx = Mth.clamp(p.x, box.minX, box.maxX);
+        double cy = Mth.clamp(p.y, box.minY, box.maxY);
+        double cz = Mth.clamp(p.z, box.minZ, box.maxZ);
+        double dx = p.x - cx;
+        double dy = p.y - cy;
+        double dz = p.z - cz;
+        double outside = Math.sqrt(dx * dx + dy * dy + dz * dz);
+
+        if (outside > 1.0e-6) {
+            // 外側: 表面までの距離が半径未満なら接触
+            if (outside >= r) {
+                return null;
+            }
+            return new double[] {dx / outside, dy / outside, dz / outside, r - outside};
+        }
+
+        // 内側: 最も短い面から押し出す
+        double ex1 = p.x - box.minX;
+        double ex2 = box.maxX - p.x;
+        double ey1 = p.y - box.minY;
+        double ey2 = box.maxY - p.y;
+        double ez1 = p.z - box.minZ;
+        double ez2 = box.maxZ - p.z;
+
+        double min = ex1;
+        double[] normal = {-1.0, 0.0, 0.0};
+        if (ex2 < min) { min = ex2; normal = new double[] {1.0, 0.0, 0.0}; }
+        if (ey1 < min) { min = ey1; normal = new double[] {0.0, -1.0, 0.0}; }
+        if (ey2 < min) { min = ey2; normal = new double[] {0.0, 1.0, 0.0}; }
+        if (ez1 < min) { min = ez1; normal = new double[] {0.0, 0.0, -1.0}; }
+        if (ez2 < min) { min = ez2; normal = new double[] {0.0, 0.0, 1.0}; }
+        return new double[] {normal[0], normal[1], normal[2], r + min};
+    }
+
+    /** 底面ブロックの底面中心（ローカル空間 [m]）。 */
+    private Vec3 blockBottomCenter(BlockPos pos) {
+        return new Vec3(
+                pos.getX() + 0.5 - comLocal.x,
+                pos.getY() - comLocal.y,
+                pos.getZ() + 0.5 - comLocal.z);
+    }
+
+    /** そのワールド座標の列の地面の高さ [m]（表示用）。 */
     private double groundHeightAt(ServerLevel level, Vec3 point) {
         int x = Mth.floor(point.x);
         int z = Mth.floor(point.z);
@@ -629,20 +729,9 @@ public final class Ship {
             if (shape.isEmpty()) {
                 continue;
             }
-            double top = y + shape.max(net.minecraft.core.Direction.Axis.Y);
-            if (top <= point.y + 1.0) {
-                return top;
-            }
+            return y + shape.max(net.minecraft.core.Direction.Axis.Y);
         }
         return Double.NaN;
-    }
-
-    /** 底面ブロックの底面中心（ローカル空間 [m]）。 */
-    private Vec3 blockBottomCenter(BlockPos pos) {
-        return new Vec3(
-                pos.getX() + 0.5 - comLocal.x,
-                pos.getY() - comLocal.y,
-                pos.getZ() + 0.5 - comLocal.z);
     }
 
     /** 点にインパルスを与える（クランプなし・内部用）。 */
@@ -670,20 +759,27 @@ public final class Ship {
 
     /** いま接地しているか（スリープ中の起床判定用）。 */
     private boolean stillSupported(ServerLevel level) {
+        BlockPos.MutableBlockPos probe = new BlockPos.MutableBlockPos();
         boolean touching = false;
         for (Vec3 local : contactPoints) {
             Vec3 point = toWorld(local);
-            double ground = groundHeightAt(level, point);
-            if (Double.isNaN(ground)) {
+            probe.set(Mth.floor(point.x), Mth.floor(point.y), Mth.floor(point.z));
+            if (!level.hasChunkAt(probe)) {
                 continue;
             }
-            double penetration = ground - point.y;
-            if (penetration > 0.1) {
-                // 深くめり込んだまま固まっている → 起こして押し出す
-                return false;
+            BlockState state = level.getBlockState(probe);
+            if (!state.isAir()) {
+                net.minecraft.world.phys.shapes.VoxelShape shape = state.getCollisionShape(level, probe);
+                if (!shape.isEmpty() && shape.bounds().move(probe.getX(), probe.getY(), probe.getZ()).inflate(0.06).contains(point)) {
+                    touching = true;
+                }
             }
-            if (penetration > -0.06) {
-                touching = true;
+            // 直下に接地しているかも見る
+            if (!touching) {
+                double ground = groundHeightAt(level, point);
+                if (!Double.isNaN(ground) && Math.abs(ground - point.y) < 0.08) {
+                    touching = true;
+                }
             }
         }
         return touching;
