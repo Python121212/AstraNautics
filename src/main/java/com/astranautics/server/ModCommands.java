@@ -38,6 +38,8 @@ public final class ModCommands {
                         .executes(ModCommands::unassemble))
                 .then(Commands.literal("clear")
                         .executes(ModCommands::clear))
+                .then(Commands.literal("upright")
+                        .executes(ModCommands::upright))
                 .then(Commands.literal("wake")
                         .executes(ModCommands::wake))
                 .then(Commands.literal("info")
@@ -66,6 +68,21 @@ public final class ModCommands {
         ctx.getSource().sendSuccess(
                 () -> Component.literal("[AstraNautics] 構造体 #" + ship.getId() + " を解体し、"
                         + blocks + " ブロックを戻しました"), true);
+        return 1;
+    }
+
+    private static int upright(CommandContext<CommandSourceStack> ctx) {
+        ServerLevel level = ctx.getSource().getLevel();
+        Ship ship = StructureAssembler.nearest(level, ctx.getSource().getPosition(), 48.0);
+        if (ship == null) {
+            ctx.getSource().sendSuccess(
+                    () -> Component.literal("[AstraNautics] 近くに構造体がありません"), false);
+            return 0;
+        }
+        ship.standUpright(level);
+        ShipManager.get(level).syncFull(ship);
+        ctx.getSource().sendSuccess(
+                () -> Component.literal("[AstraNautics] 構造体 #" + ship.getId() + " を水平に戻しました"), true);
         return 1;
     }
 

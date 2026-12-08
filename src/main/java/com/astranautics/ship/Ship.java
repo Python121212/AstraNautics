@@ -492,6 +492,21 @@ public final class Ship {
                 groundHeight, maxPenetration, lowestPoint(), onGround, sleeping);
     }
 
+    /**
+     * 姿勢を水平に戻し、足元を地面の上に置き直す（スタック時の応急処置）。
+     */
+    public void standUpright(ServerLevel level) {
+        this.rotation = new Quaternionf();
+        this.velocity = Vec3.ZERO;
+        this.angularVelocity = Vec3.ZERO;
+        this.sleeping = false;
+        this.settledTicks = 0;
+        double top = groundHeightAt(level, new Vec3(position.x, position.y + 2.0, position.z));
+        if (!Double.isNaN(top)) {
+            this.position = new Vec3(position.x, top + (comLocal.y - localMin.y), position.z);
+        }
+    }
+
     public void wake() {
         this.sleeping = false;
         this.settledTicks = 0;
