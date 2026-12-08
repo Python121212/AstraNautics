@@ -34,6 +34,19 @@ jobs:
       - name: Build with ForgeGradle
         run: gradle build --no-daemon --stacktrace
 
+      - name: Inspect jar
+        run: |
+          set -euo pipefail
+          JAR=$(ls build/libs/*.jar | head -1)
+          echo "== $JAR =="
+          ls -l "$JAR"
+          unzip -l "$JAR"
+          echo "== META-INF/mods.toml =="
+          unzip -p "$JAR" META-INF/mods.toml
+          unzip -l "$JAR" | grep -q 'data/astranautics/dimension_type/space.json'
+          unzip -l "$JAR" | grep -q 'icon.png'
+          unzip -l "$JAR" | grep -q 'com/astranautics/AstraNautics.class'
+
       - name: Upload jar
         uses: actions/upload-artifact@v4
         with:
