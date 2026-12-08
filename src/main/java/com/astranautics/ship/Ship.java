@@ -14,7 +14,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -74,6 +73,8 @@ public final class Ship {
     private double groundHeight = Double.NaN;
     /** 接地に使う底面ブロック（最小 Y 層）。 */
     private final java.util.List<BlockPos> bottomBlocks = new java.util.ArrayList<>();
+    /** 接触点（ローカル空間 [m]）。形状 AABB の 8 隅＋底面ブロック中心。 */
+    private final java.util.List<Vec3> contactPoints = new java.util.ArrayList<>();
 
     public Ship(int id, Map<BlockPos, BlockState> blocks, BlockPos originBlock, Vec3 origin, Quaternionf rotation) {
         this.id = id;
@@ -193,6 +194,8 @@ public final class Ship {
         }
         this.inertia = tensor;
         this.inverseInertia = new Matrix3f(tensor).invert();
+
+        rebuildContactPoints();
     }
 
     // ------------------------------------------------------------------
@@ -510,17 +513,40 @@ public final class Ship {
     }
 
     /**
+     * 接触点を作る。
+     *
+     * <p>形状 AABB の 8 隅を必ず含める。構造体が傾くと最下点は「ローカルな底面」から
+     * 角へ移るため、底面積だけで判定すると胴体が地面に沈む。8 隅を常に評価することで
+     * どんな姿勢でもめり込みを検出できる。加えて底面ブロック中心も使い、平らな接地での
+     * 安定性を上げる。</p>
+     */
+    private void rebuildContactPoints() {
+        contactPoints.clear();
+        // 角はちょうどブロック境界にあるので、内側へ 1mm 寄せて列を取り違えないようにする
+        double eps = 1.0e-3;
+        for (int i = 0; i < 8; i++) {
+            double x = (i & 1) == 0 ? localMin.x + eps : localMax.x - eps;
+            double y = (i & 2) == 0 ? localMin.y + eps : localMax.y - eps;
+            double z = (i & 4) == 0 ? localMin.z + eps : localMax.z - eps;
+            contactPoints.add(new Vec3(x - comLocal.x, y - comLocal.y, z - comLocal.z));
+        }
+        int limit = Math.min(bottomBlocks.size(), 8);
+        for (int i = 0; i < limit; i++) {
+            contactPoints.add(blockBottomCenter(bottomBlocks.get(i)));
+        }
+    }
+
+    /**
      * 接触点ソルバ（支承）。
      *
-     * <p>底面ブロック 1 つずつを接触点として、めり込み量に比例するばね力と
-     * 速度に比例する減衰力を法線方向に与える。点ごとに力を加えるので、
-     * 片側だけ接地していれば自然に傾き、平らなら平らに落ち着く。
+     * <p>接触点ごとに、めり込み量に比例するばね力と速度に比例する減衰力を法線方向に与える。
+     * 点ごとに力を加えるので、片側だけ接地していれば自然に傾き、平らなら平らに落ち着く。
      * 位置を直接書き換えないため動きが滑らかになる。</p>
      *
      * @return 接触点の数
      */
     private int solveContacts(ServerLevel level, double dt) {
-        int count = bottomBlocks.size();
+        int count = contactPoints.size();
         if (count == 0) {
             return 0;
         }
@@ -529,20 +555,21 @@ public final class Ship {
         double totalStiffness = mass * 700.0;
         double stiffness = totalStiffness / count;
         double damping = 2.0 * Math.sqrt(totalStiffness * mass) * 0.7 / count;
+        double maxImpulse = mass * 9.80665 * dt * 8.0;
 
         int contacts = 0;
         double deepest = 0.0;
+        double nearestGround = Double.NaN;
 
-        for (BlockPos block : bottomBlocks) {
-            Vec3 point = toWorld(blockBottomCenter(block));
-            BlockPos column = BlockPos.containing(point.x, point.y, point.z);
-            if (!level.hasChunkAt(column)) {
+        for (Vec3 local : contactPoints) {
+            Vec3 point = toWorld(local);
+            double ground = groundHeightAt(level, point);
+            if (Double.isNaN(ground)) {
                 continue;
             }
-            double ground = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
-                    column.getX(), column.getZ());
-            this.groundHeight = ground;
-
+            if (Double.isNaN(nearestGround) || ground < nearestGround) {
+                nearestGround = ground;
+            }
             double penetration = ground - point.y;
             if (penetration <= 0.0) {
                 continue;
@@ -556,15 +583,51 @@ public final class Ship {
             if (normalForce <= 0.0) {
                 continue;
             }
-            applyImpulseAt(new Vec3(0.0, normalForce * dt, 0.0), point);
+            double impulse = Math.min(normalForce * dt, maxImpulse);
+            applyImpulseAt(new Vec3(0.0, impulse, 0.0), point);
         }
 
-        // 大きくめり込んだ場合だけ位置補正（トンネリング対策）
-        if (deepest > 0.4) {
-            position = position.add(0.0, deepest - 0.4, 0.0);
+        this.groundHeight = nearestGround;
+
+        // 深くめり込んだときだけ位置補正（トンネリング対策）
+        if (deepest > 0.3) {
+            position = position.add(0.0, deepest - 0.3, 0.0);
         }
 
         return contacts;
+    }
+
+    /**
+     * そのワールド座標の列の地面の高さ [m]（ブロックの上面）。
+     *
+     * <p>ハイトマップではなく実際のブロック衝突形状を見る。ハーフブロック・
+     * 草の道・雪など高さが 1 でないブロックでも正しく接地できる。
+     * チャンクが未ロードなら {@link Double#NaN}。</p>
+     */
+    private double groundHeightAt(ServerLevel level, Vec3 point) {
+        int x = Mth.floor(point.x);
+        int z = Mth.floor(point.z);
+        if (!level.hasChunkAt(new BlockPos(x, Mth.floor(point.y), z))) {
+            return Double.NaN;
+        }
+        int from = Mth.floor(point.y + 0.5);
+        BlockPos.MutableBlockPos probe = new BlockPos.MutableBlockPos();
+        for (int y = from; y >= from - 3; y--) {
+            probe.set(x, y, z);
+            BlockState state = level.getBlockState(probe);
+            if (state.isAir()) {
+                continue;
+            }
+            net.minecraft.world.phys.shapes.VoxelShape shape = state.getCollisionShape(level, probe);
+            if (shape.isEmpty()) {
+                continue;
+            }
+            double top = y + shape.max(net.minecraft.core.Direction.Axis.Y);
+            if (top <= point.y + 1.0) {
+                return top;
+            }
+        }
+        return Double.NaN;
     }
 
     /** 底面ブロックの底面中心（ローカル空間 [m]）。 */
@@ -600,14 +663,12 @@ public final class Ship {
 
     /** いま接地しているか（スリープ中の起床判定用）。 */
     private boolean stillSupported(ServerLevel level) {
-        for (BlockPos block : bottomBlocks) {
-            Vec3 point = toWorld(blockBottomCenter(block));
-            BlockPos column = BlockPos.containing(point.x, point.y, point.z);
-            if (!level.hasChunkAt(column)) {
+        for (Vec3 local : contactPoints) {
+            Vec3 point = toWorld(local);
+            double ground = groundHeightAt(level, point);
+            if (Double.isNaN(ground)) {
                 continue;
             }
-            double ground = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
-                    column.getX(), column.getZ());
             if (ground - point.y > -0.06) {
                 return true;
             }
