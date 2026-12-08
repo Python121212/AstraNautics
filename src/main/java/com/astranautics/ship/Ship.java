@@ -147,10 +147,13 @@ public final class Ship {
             tensor.m21 -= m * dz * dy;
         }
 
-        float det = tensor.determinant();
-        if (Math.abs(det) < 1.0e-6f) {
-            tensor.identity().mul((float) Math.max(mass, 1.0));
-            det = tensor.determinant();
+        // 退化（1 点に集中した等）場合は等方テンソルにフォールバック
+        if (Math.abs(tensor.determinant()) < 1.0e-6f) {
+            float s = (float) Math.max(mass, 1.0);
+            tensor.identity();
+            tensor.m00 = s;
+            tensor.m11 = s;
+            tensor.m22 = s;
         }
         this.inertia = tensor;
         this.inverseInertia = new Matrix3f(tensor).invert();
