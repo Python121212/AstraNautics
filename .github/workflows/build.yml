@@ -22,10 +22,11 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Install Gradle Wrapper
-        run: |
-          wget -q https://raw.githubusercontent.com/gradle/gradle/v8.0/gradlew -O gradlew
-          chmod +x gradlew
+      - name: Set up Gradle
+        uses: actions/setup-gradle@v3
+        with:
+          gradle-wrapper-file: gradlew
+          gradle-wrapper-checksum: '' # 自動生成
 
       - name: Build mod (Forge 1.20.1)
         run: ./gradlew build -x test
