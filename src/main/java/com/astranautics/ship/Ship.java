@@ -69,6 +69,8 @@ public final class Ship {
     private boolean sleeping;
     /** 静止が続いた tick 数（すぐ凍結しないためのヒステリシス）。 */
     private int settledTicks;
+    /** 直近の最大めり込み量 [m]（スリープ判定用）。 */
+    private double maxPenetration;
     /** 直近に取得した足元の地形高さ（デバッグ用）。 */
     private double groundHeight = Double.NaN;
     /** 接地に使う底面ブロック（最小 Y 層）。 */
@@ -455,10 +457,14 @@ public final class Ship {
         angularVelocity = angularVelocity.scale(0.9);
 
         boolean slow = velocity.lengthSqr() < 4.0e-4 && angularVelocity.lengthSqr() < 4.0e-4;
+        if (maxPenetration > 0.08) {
+            settledTicks = 0;
+            return;
+        }
         if (slow) {
             settledTicks++;
             if (settledTicks >= 10) {
-                velocity = new Vec3(0.0, velocity.y, 0.0);
+                velocity = Vec3.ZERO;
                 angularVelocity = Vec3.ZERO;
                 sleeping = true;
             }
@@ -481,9 +487,9 @@ public final class Ship {
 
     public String debugString() {
         return String.format(
-                "ship#%d pos=(%.2f, %.2f, %.2f) mass=%.0fkg vel=%.2fm/s omega=%.2frad/s ground=%.2f lowest=%.2f onGround=%s sleeping=%s",
+                "ship#%d pos=(%.2f, %.2f, %.2f) mass=%.0fkg vel=%.2fm/s omega=%.2frad/s ground=%.2f pen=%.3f lowest=%.2f onGround=%s sleeping=%s",
                 id, position.x, position.y, position.z, mass, velocity.length(), angularVelocity.length(),
-                groundHeight, lowestPoint(), onGround, sleeping);
+                groundHeight, maxPenetration, lowestPoint(), onGround, sleeping);
     }
 
     public void wake() {
@@ -588,6 +594,7 @@ public final class Ship {
         }
 
         this.groundHeight = nearestGround;
+        this.maxPenetration = deepest;
 
         // 深くめり込んだときだけ位置補正（トンネリング対策）
         if (deepest > 0.3) {
@@ -663,17 +670,23 @@ public final class Ship {
 
     /** いま接地しているか（スリープ中の起床判定用）。 */
     private boolean stillSupported(ServerLevel level) {
+        boolean touching = false;
         for (Vec3 local : contactPoints) {
             Vec3 point = toWorld(local);
             double ground = groundHeightAt(level, point);
             if (Double.isNaN(ground)) {
                 continue;
             }
-            if (ground - point.y > -0.06) {
-                return true;
+            double penetration = ground - point.y;
+            if (penetration > 0.1) {
+                // 深くめり込んだまま固まっている → 起こして押し出す
+                return false;
+            }
+            if (penetration > -0.06) {
+                touching = true;
             }
         }
-        return false;
+        return touching;
     }
 
     // ------------------------------------------------------------------
