@@ -66,6 +66,9 @@ public final class Ship {
 
     private boolean onGround;
 
+    /** 接地して静止している（積分を止める）。 */
+    private boolean sleeping;
+
     public Ship(int id, Map<BlockPos, BlockState> blocks, BlockPos originBlock, Vec3 origin, Quaternionf rotation) {
         this.id = id;
         this.blocks = new LinkedHashMap<>(blocks);
@@ -239,6 +242,7 @@ public final class Ship {
         if (blocks.containsKey(localPos) || state.isAir()) {
             return;
         }
+        sleeping = false;
         Vec3 oldCom = comLocal;
         blocks.put(localPos, state);
         rebuild();
@@ -302,18 +306,30 @@ public final class Ship {
      * 平行移動と回転の両方に効く。
      */
     public void applyImpulse(Vec3 worldPoint, Vec3 impulse) {
-        velocity = velocity.add(impulse.scale(1.0 / mass));
+        sleeping = false;
+
+        Vec3 deltaVelocity = impulse.scale(1.0 / mass);
+        double maxDeltaVelocity = 1.2;
+        if (deltaVelocity.length() > maxDeltaVelocity) {
+            deltaVelocity = deltaVelocity.normalize().scale(maxDeltaVelocity);
+        }
+        velocity = velocity.add(deltaVelocity);
+
         Vec3 r = worldPoint.subtract(position);
         Vec3 torqueWorld = r.cross(impulse);
         Vec3 torqueLocal = rotateToLocal(torqueWorld);
         Vector3f t = new Vector3f((float) torqueLocal.x, (float) torqueLocal.y, (float) torqueLocal.z);
         inverseInertia.transform(t);
-        Vec3 omegaLocal = new Vec3(t.x, t.y, t.z);
-        angularVelocity = angularVelocity.add(rotateToWorld(omegaLocal));
-        angularVelocity = new Vec3(
-                Mth.clamp(angularVelocity.x, -8.0, 8.0),
-                Mth.clamp(angularVelocity.y, -8.0, 8.0),
-                Mth.clamp(angularVelocity.z, -8.0, 8.0));
+        Vec3 deltaOmega = rotateToWorld(new Vec3(t.x, t.y, t.z));
+
+        double maxDeltaOmega = 2.0;
+        if (deltaOmega.length() > maxDeltaOmega) {
+            deltaOmega = deltaOmega.normalize().scale(maxDeltaOmega);
+        }
+        angularVelocity = angularVelocity.add(deltaOmega);
+        if (angularVelocity.length() > 3.0) {
+            angularVelocity = angularVelocity.normalize().scale(3.0);
+        }
     }
 
     /** そのワールド座標の足元が、この構造体のブロックの上にあるか。 */
@@ -359,6 +375,10 @@ public final class Ship {
 
     /** 1 固定ステップ分だけ積分する。 */
     public void step(ServerLevel level, double dt) {
+        if (sleeping) {
+            return;
+        }
+
         Vec3 gravity = new Vec3(0.0, -Atmosphere.gravity(altitude()), 0.0);
         Vec3 force = gravity.scale(mass);
 
@@ -375,9 +395,47 @@ public final class Ship {
 
         integrateRotation(dt);
         resolveTerrainCollision(level);
+        settle();
+    }
+
+    /**
+     * 接地中の静止処理。
+     *
+     * <p>接地しているのに毎ステップ重力で 6mm 沈んで押し戻されると、
+     * 上に乗っているプレイヤーがガクガクする。速度が十分小さければ
+     * 速度を 0 にして積分自体を止める（スリープ）。</p>
+     */
+    private void settle() {
+        if (!onGround) {
+            return;
+        }
+        // 地面との摩擦（並進）
+        velocity = new Vec3(velocity.x * 0.82, 0.0, velocity.z * 0.82);
+
+        if (velocity.lengthSquared() < 4.0e-4 && angularVelocity.lengthSquared() < 4.0e-4) {
+            velocity = Vec3.ZERO;
+            angularVelocity = Vec3.ZERO;
+            sleeping = true;
+        }
+    }
+
+    public boolean isSleeping() {
+        return sleeping;
+    }
+
+    public void wake() {
+        this.sleeping = false;
     }
 
     private void integrateRotation(double dt) {
+        // 空気抵抗 / 接地摩擦による角速度の減衰（これが無いと回り続ける）
+        double damping = onGround ? 5.0 : 0.8;
+        double factor = Math.max(0.0, 1.0 - damping * dt);
+        angularVelocity = angularVelocity.scale(factor);
+        if (angularVelocity.lengthSquared() < 1.0e-5) {
+            angularVelocity = Vec3.ZERO;
+        }
+
         double w = angularVelocity.length();
         if (w < 1.0e-9) {
             return;
@@ -452,6 +510,7 @@ public final class Ship {
 
     public void setPosition(Vec3 position) {
         this.position = position;
+        this.sleeping = false;
     }
 
     public Quaternionf getRotation() {
@@ -464,6 +523,7 @@ public final class Ship {
 
     public void setVelocity(Vec3 velocity) {
         this.velocity = velocity;
+        this.sleeping = false;
     }
 
     public Vec3 getAngularVelocity() {

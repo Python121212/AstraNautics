@@ -2,6 +2,8 @@ package com.astranautics.client;
 
 import java.util.Map;
 
+import net.minecraft.world.phys.AABB;
+
 import com.astranautics.ship.Ship;
 
 import net.minecraft.core.BlockPos;
@@ -59,6 +61,44 @@ public final class ClientShip {
     public Vec3 rotateToLocal(Vec3 direction) {
         Vector3f f = new Vector3f((float) direction.x, (float) direction.y, (float) direction.z);
         new Quaternionf(rotation).conjugate().transform(f);
+        return new Vec3(f.x, f.y, f.z);
+    }
+
+    /** ワールドの AABB をローカル空間の AABB に変換する。 */
+    public AABB localAABB(AABB worldBox) {
+        double minX = Double.MAX_VALUE;
+        double minY = Double.MAX_VALUE;
+        double minZ = Double.MAX_VALUE;
+        double maxX = -Double.MAX_VALUE;
+        double maxY = -Double.MAX_VALUE;
+        double maxZ = -Double.MAX_VALUE;
+        for (int i = 0; i < 8; i++) {
+            double x = (i & 1) == 0 ? worldBox.minX : worldBox.maxX;
+            double y = (i & 2) == 0 ? worldBox.minY : worldBox.maxY;
+            double z = (i & 4) == 0 ? worldBox.minZ : worldBox.maxZ;
+            Vec3 local = toLocal(new Vec3(x, y, z));
+            minX = Math.min(minX, local.x);
+            minY = Math.min(minY, local.y);
+            minZ = Math.min(minZ, local.z);
+            maxX = Math.max(maxX, local.x);
+            maxY = Math.max(maxY, local.y);
+            maxZ = Math.max(maxZ, local.z);
+        }
+        return new AABB(minX, minY, minZ, maxX, maxY, maxZ);
+    }
+
+    /** ブロック 1 個のローカル空間 AABB [m]。 */
+    public AABB blockLocalAABB(BlockPos pos) {
+        double x = pos.getX() - com.x;
+        double y = pos.getY() - com.y;
+        double z = pos.getZ() - com.z;
+        return new AABB(x, y, z, x + 1.0, y + 1.0, z + 1.0);
+    }
+
+    /** ローカルの方向ベクトル → ワールドの方向ベクトル。 */
+    public Vec3 rotateToWorld(Vec3 local) {
+        Vector3f f = new Vector3f((float) local.x, (float) local.y, (float) local.z);
+        rotation.transform(f);
         return new Vec3(f.x, f.y, f.z);
     }
 }

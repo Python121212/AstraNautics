@@ -13,11 +13,19 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+
 /** 構造体への操作（叩く / 使う）をサーバー側で処理する。 */
 public final class ShipInteractionHandler {
 
     /** 打撃のインパルス [N·s]。 */
-    private static final double PUNCH_IMPULSE = 8000.0;
+    private static final double PUNCH_IMPULSE = 1500.0;
+    /** 連打で角速度が積み上がらないようにするクールダウン [tick]。 */
+    private static final long PUNCH_COOLDOWN_TICKS = 8;
+    /** プレイヤーごとの最終打撃時刻。 */
+    private static final Map<UUID, Long> LAST_PUNCH = new HashMap<>();
     /** 操作可能な距離の二乗 [m^2]。 */
     private static final double MAX_REACH_SQ = 12.0 * 12.0;
 
@@ -44,9 +52,17 @@ public final class ShipInteractionHandler {
         }
 
         if (msg.attack()) {
-            // 叩く → インパルス（重心から外れた点を叩くと回転も生まれる）
+            long now = level.getGameTime();
+            Long last = LAST_PUNCH.get(player.getUUID());
+            if (last != null && now - last < PUNCH_COOLDOWN_TICKS) {
+                return;
+            }
+            LAST_PUNCH.put(player.getUUID(), now);
+
+            // 叩く → インパルス。重心寄りの点に加えて、回転しすぎないようにする
             Vec3 direction = player.getViewVector(1.0F).normalize();
-            ship.applyImpulse(hitPoint, direction.scale(PUNCH_IMPULSE));
+            Vec3 applyPoint = ship.getPosition().add(hitPoint.subtract(ship.getPosition()).scale(0.6));
+            ship.applyImpulse(applyPoint, direction.scale(PUNCH_IMPULSE));
             player.resetFallDistance();
             return;
         }

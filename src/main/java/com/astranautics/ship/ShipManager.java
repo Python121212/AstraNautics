@@ -100,9 +100,6 @@ public final class ShipManager {
             }
         }
 
-        // 乗員の運搬 + 当たり判定（押し出し）
-        PlayerShipCollision.tick(level, ships.values());
-
         // 2 tick ごとに姿勢を同期（帯域節約・docs/DESIGN.md §3.5）
         if (tickCounter % 2 == 0) {
             for (Ship ship : ships.values()) {
