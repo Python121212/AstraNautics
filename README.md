@@ -20,6 +20,12 @@ Create や Create Aeronautics、Sable は**使用しません**（設計のみ�
 
 **マルチプレイ対応**（専用サーバー前提・物理はサーバー権威）。
 
+## ダウンロード
+
+**v0.1.0（Phase 0 / ロード確認用スタブ）**
+
+https://github.com/Python121212/AstraNautics/releases/latest
+
 ## 現在の状態（Phase 0）
 
 - [x] Forge 1.20.1 プロジェクト構成
