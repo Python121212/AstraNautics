@@ -69,6 +69,8 @@ public final class Ship {
     private boolean sleeping;
     /** 静止が続いた tick 数（すぐ凍結しないためのヒステリシス）。 */
     private int settledTicks;
+    /** 直近の接触点数（デバッグ用）。 */
+    private int contactCount;
     /** 直近の最大めり込み量 [m]（スリープ判定用）。 */
     private double maxPenetration;
     /** 直近に取得した足元の地形高さ（デバッグ用）。 */
@@ -436,6 +438,7 @@ public final class Ship {
 
         integrateRotation(dt);
         int contacts = solveContacts(level, dt);
+        rescueIfFallenOutOfWorld(level);
         onGround = contacts > 0;
         settle();
     }
@@ -489,7 +492,7 @@ public final class Ship {
         return String.format(
                 "ship#%d pos=(%.2f, %.2f, %.2f) mass=%.0fkg vel=%.2fm/s omega=%.2frad/s ground=%.2f pen=%.3f lowest=%.2f onGround=%s sleeping=%s",
                 id, position.x, position.y, position.z, mass, velocity.length(), angularVelocity.length(),
-                groundHeight, maxPenetration, lowestPoint(), onGround, sleeping);
+                contactCount, groundHeight, maxPenetration, lowestPoint(), onGround, sleeping);
     }
 
     /**
@@ -505,6 +508,11 @@ public final class Ship {
         if (!Double.isNaN(top)) {
             this.position = new Vec3(position.x, top + (comLocal.y - localMin.y), position.z);
         }
+    }
+
+    /** 現在の速さ [m/s]（サブステップ数の決定に使う）。 */
+    public double getSpeed() {
+        return velocity.length();
     }
 
     public void wake() {
@@ -666,6 +674,7 @@ public final class Ship {
         }
 
         this.maxPenetration = deepest;
+        this.contactCount = contacts;
         this.groundHeight = groundHeightAt(level, toWorld(new Vec3(0.0, localMin.y - comLocal.y, 0.0)));
 
         // 深くめり込んだときだけ位置補正（抜け出せない状態の救済）
@@ -699,7 +708,7 @@ public final class Ship {
             return new double[] {dx / outside, dy / outside, dz / outside, r - outside};
         }
 
-        // 内側: 最も短い面から押し出す
+        // 内側: 押し出し方向を選ぶ
         double ex1 = p.x - box.minX;
         double ex2 = box.maxX - p.x;
         double ey1 = p.y - box.minY;
@@ -707,14 +716,23 @@ public final class Ship {
         double ez1 = p.z - box.minZ;
         double ez2 = box.maxZ - p.z;
 
-        double min = ex1;
-        double[] normal = {-1.0, 0.0, 0.0};
-        if (ex2 < min) { min = ex2; normal = new double[] {1.0, 0.0, 0.0}; }
-        if (ey1 < min) { min = ey1; normal = new double[] {0.0, -1.0, 0.0}; }
-        if (ey2 < min) { min = ey2; normal = new double[] {0.0, 1.0, 0.0}; }
-        if (ez1 < min) { min = ez1; normal = new double[] {0.0, 0.0, -1.0}; }
-        if (ez2 < min) { min = ez2; normal = new double[] {0.0, 0.0, 1.0}; }
-        return new double[] {normal[0], normal[1], normal[2], r + min};
+        double horiz = Math.min(Math.min(ex1, ex2), Math.min(ez1, ez2));
+
+        // 下向き(-Y)には絶対に押し出さない（地面を突き抜けて落下する原因になる）。
+        // ブロックの上半分にいるなら「床に乗っている」とみなして上へ逃がす。
+        if (ey2 <= 0.6 || ey2 <= horiz) {
+            return new double[] {0.0, 1.0, 0.0, r + ey2};
+        }
+        if (ex1 <= ex2 && ex1 <= ez1 && ex1 <= ez2) {
+            return new double[] {-1.0, 0.0, 0.0, r + ex1};
+        }
+        if (ex2 <= ez1 && ex2 <= ez2) {
+            return new double[] {1.0, 0.0, 0.0, r + ex2};
+        }
+        if (ez1 <= ez2) {
+            return new double[] {0.0, 0.0, -1.0, r + ez1};
+        }
+        return new double[] {0.0, 0.0, 1.0, r + ez2};
     }
 
     /** 底面ブロックの底面中心（ローカル空間 [m]）。 */
@@ -770,6 +788,39 @@ public final class Ship {
             lowest = Math.min(lowest, toWorld(new Vec3(x - comLocal.x, y - comLocal.y, z - comLocal.z)).y);
         }
         return lowest;
+    }
+
+    /**
+     * ワールドの底より下へ落ちてしまった場合の救出。
+     *
+     * <p>めり込み解決の不具合などで地面を突き抜けたとき、そのまま消滅しないよう
+     * 真上の地表へ戻す。</p>
+     */
+    private void rescueIfFallenOutOfWorld(ServerLevel level) {
+        int minY = level.getMinBuildHeight();
+        if (position.y > minY - 4.0) {
+            return;
+        }
+        double top = surfaceHeight(level, position.x, position.z);
+        if (Double.isNaN(top)) {
+            return;
+        }
+        this.rotation = new Quaternionf();
+        this.velocity = Vec3.ZERO;
+        this.angularVelocity = Vec3.ZERO;
+        this.sleeping = false;
+        this.settledTicks = 0;
+        this.position = new Vec3(position.x, top + (comLocal.y - localMin.y) + 0.2, position.z);
+    }
+
+    /** その列の地表の高さ [m]（救出用）。 */
+    private static double surfaceHeight(ServerLevel level, double x, double z) {
+        int bx = Mth.floor(x);
+        int bz = Mth.floor(z);
+        if (!level.hasChunkAt(new BlockPos(bx, level.getMinBuildHeight() + 1, bz))) {
+            return Double.NaN;
+        }
+        return level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, bx, bz);
     }
 
     /** いま接地しているか（スリープ中の起床判定用）。 */

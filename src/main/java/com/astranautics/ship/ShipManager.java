@@ -95,8 +95,15 @@ public final class ShipManager {
 
         for (Ship ship : ships.values()) {
             ship.snapshotPrevious();
-            for (int i = 0; i < SUB_STEPS; i++) {
-                ship.step(level, dt);
+            // 高速時は移動距離が 1 ブロックを超えないよう分割（すり抜け防止）
+            int steps = SUB_STEPS;
+            double travel = ship.getSpeed() * TICK_SECONDS;
+            if (travel > 0.1) {
+                steps = Math.min(20, (int) Math.ceil(travel / 0.1));
+            }
+            double stepDt = TICK_SECONDS / steps;
+            for (int i = 0; i < steps; i++) {
+                ship.step(level, stepDt);
             }
         }
 
