@@ -525,8 +525,10 @@ public final class Ship {
             return 0;
         }
 
-        double stiffness = mass * 900.0 / count;
-        double damping = 2.0 * Math.sqrt(stiffness * mass) * 0.7 / count;
+        // 全体の剛性・減衰を接触点数で分配する（減衰比 0.7 の臨界減衰寄り）
+        double totalStiffness = mass * 700.0;
+        double stiffness = totalStiffness / count;
+        double damping = 2.0 * Math.sqrt(totalStiffness * mass) * 0.7 / count;
 
         int contacts = 0;
         double deepest = 0.0;

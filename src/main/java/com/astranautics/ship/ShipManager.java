@@ -27,7 +27,7 @@ public final class ShipManager {
     private static final Map<ResourceKey<Level>, ShipManager> MANAGERS = new LinkedHashMap<>();
 
     /** 1 tick = 0.05 s。固定ステップで 2 分割する。 */
-    private static final int SUB_STEPS = 2;
+    private static final int SUB_STEPS = 4;
     private static final double TICK_SECONDS = 0.05;
 
     private final ServerLevel level;
