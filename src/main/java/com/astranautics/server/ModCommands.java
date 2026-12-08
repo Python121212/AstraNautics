@@ -38,6 +38,8 @@ public final class ModCommands {
                         .executes(ModCommands::unassemble))
                 .then(Commands.literal("clear")
                         .executes(ModCommands::clear))
+                .then(Commands.literal("wake")
+                        .executes(ModCommands::wake))
                 .then(Commands.literal("info")
                         .executes(ModCommands::info)));
     }
@@ -67,6 +69,16 @@ public final class ModCommands {
         return 1;
     }
 
+    private static int wake(CommandContext<CommandSourceStack> ctx) {
+        ShipManager manager = ShipManager.get(ctx.getSource().getLevel());
+        for (Ship ship : manager.ships()) {
+            ship.wake();
+        }
+        ctx.getSource().sendSuccess(
+                () -> Component.literal("[AstraNautics] " + manager.count() + " 個の構造体を起床させました"), false);
+        return manager.count();
+    }
+
     private static int clear(CommandContext<CommandSourceStack> ctx) {
         ShipManager manager = ShipManager.get(ctx.getSource().getLevel());
         int removed = manager.count();
@@ -84,7 +96,7 @@ public final class ModCommands {
             return 0;
         }
         for (Ship ship : manager.ships()) {
-            ctx.getSource().sendSuccess(() -> Component.literal("[AstraNautics] " + ship.describe()), false);
+            ctx.getSource().sendSuccess(() -> Component.literal("[AstraNautics] " + ship.debugString()), false);
         }
         return manager.count();
     }

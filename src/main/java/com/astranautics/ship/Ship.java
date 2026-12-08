@@ -68,6 +68,10 @@ public final class Ship {
 
     /** 接地して静止している（積分を止める）。 */
     private boolean sleeping;
+    /** 静止が続いた tick 数（すぐ凍結しないためのヒステリシス）。 */
+    private int settledTicks;
+    /** 直近に取得した足元の地形高さ（デバッグ用）。 */
+    private double groundHeight = Double.NaN;
 
     public Ship(int id, Map<BlockPos, BlockState> blocks, BlockPos originBlock, Vec3 origin, Quaternionf rotation) {
         this.id = id;
@@ -307,6 +311,7 @@ public final class Ship {
      */
     public void applyImpulse(Vec3 worldPoint, Vec3 impulse) {
         sleeping = false;
+        settledTicks = 0;
 
         Vec3 deltaVelocity = impulse.scale(1.0 / mass);
         double maxDeltaVelocity = 1.2;
@@ -376,7 +381,12 @@ public final class Ship {
     /** 1 固定ステップ分だけ積分する。 */
     public void step(ServerLevel level, double dt) {
         if (sleeping) {
-            return;
+            // 支えが無くなっていたら（地面が消えた/建て増しで重心がずれた等）起床する
+            if (stillSupported(level)) {
+                return;
+            }
+            sleeping = false;
+            settledTicks = 0;
         }
 
         Vec3 gravity = new Vec3(0.0, -Atmosphere.gravity(altitude()), 0.0);
@@ -407,6 +417,7 @@ public final class Ship {
      */
     private void settle() {
         if (!onGround) {
+            settledTicks = 0;
             return;
         }
         // 地面との摩擦（並進）
@@ -415,7 +426,12 @@ public final class Ship {
         if (velocity.lengthSqr() < 4.0e-4 && angularVelocity.lengthSqr() < 4.0e-4) {
             velocity = Vec3.ZERO;
             angularVelocity = Vec3.ZERO;
-            sleeping = true;
+            settledTicks++;
+            if (settledTicks >= 10) {
+                sleeping = true;
+            }
+        } else {
+            settledTicks = 0;
         }
     }
 
@@ -423,8 +439,24 @@ public final class Ship {
         return sleeping;
     }
 
+    public double getGroundHeight() {
+        return groundHeight;
+    }
+
+    public double getLowestPoint() {
+        return lowestPoint();
+    }
+
+    public String debugString() {
+        return String.format(
+                "ship#%d pos=(%.2f, %.2f, %.2f) mass=%.0fkg vel=%.2fm/s omega=%.2frad/s ground=%.2f lowest=%.2f onGround=%s sleeping=%s",
+                id, position.x, position.y, position.z, mass, velocity.length(), angularVelocity.length(),
+                groundHeight, lowestPoint(), onGround, sleeping);
+    }
+
     public void wake() {
         this.sleeping = false;
+        this.settledTicks = 0;
     }
 
     private void integrateRotation(double dt) {
@@ -449,36 +481,17 @@ public final class Ship {
     }
 
     private void resolveTerrainCollision(ServerLevel level) {
-        double lowest = Double.MAX_VALUE;
-        double highestGround = -Double.MAX_VALUE;
-        boolean sampled = false;
+        double ground = terrainHeight(level);
+        double lowest = lowestPoint();
+        this.groundHeight = ground;
 
-        // 底面 4 隅 + 中心で地形の高さを採取
-        double[][] samples = {
-                {localMin.x, localMin.z}, {localMax.x, localMin.z},
-                {localMin.x, localMax.z}, {localMax.x, localMax.z},
-                {(localMin.x + localMax.x) * 0.5, (localMin.z + localMax.z) * 0.5}
-        };
-        for (double[] s : samples) {
-            Vec3 w = toWorld(new Vec3(s[0] - comLocal.x, localMin.y - comLocal.y, s[1] - comLocal.z));
-            BlockPos p = BlockPos.containing(w.x, w.y, w.z);
-            if (!level.hasChunkAt(p)) {
-                return;
-            }
-            int h = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, p.getX(), p.getZ());
-            highestGround = Math.max(highestGround, h);
-            sampled = true;
+        if (Double.isNaN(ground)) {
+            onGround = false;
+            return;
         }
 
-        for (int i = 0; i < 8; i++) {
-            double x = (i & 1) == 0 ? localMin.x : localMax.x;
-            double y = (i & 2) == 0 ? localMin.y : localMax.y;
-            double z = (i & 4) == 0 ? localMin.z : localMax.z;
-            lowest = Math.min(lowest, toWorld(new Vec3(x - comLocal.x, y - comLocal.y, z - comLocal.z)).y);
-        }
-
-        if (sampled && lowest < highestGround) {
-            position = position.add(0.0, highestGround - lowest, 0.0);
+        if (lowest < ground) {
+            position = position.add(0.0, ground - lowest, 0.0);
             if (velocity.y < 0.0) {
                 velocity = new Vec3(velocity.x * 0.7, 0.0, velocity.z * 0.7);
             }
@@ -486,6 +499,51 @@ public final class Ship {
         } else {
             onGround = false;
         }
+    }
+
+    /** 構造体の最も低い点のワールド Y [m]。 */
+    private double lowestPoint() {
+        double lowest = Double.MAX_VALUE;
+        for (int i = 0; i < 8; i++) {
+            double x = (i & 1) == 0 ? localMin.x : localMax.x;
+            double y = (i & 2) == 0 ? localMin.y : localMax.y;
+            double z = (i & 4) == 0 ? localMin.z : localMax.z;
+            lowest = Math.min(lowest, toWorld(new Vec3(x - comLocal.x, y - comLocal.y, z - comLocal.z)).y);
+        }
+        return lowest;
+    }
+
+    /** 足元の地形の高さ。チャンクが無ければ NaN。 */
+    private double terrainHeight(ServerLevel level) {
+        double highest = -Double.MAX_VALUE;
+        boolean any = false;
+
+        double[][] samples = {
+                {localMin.x, localMin.z}, {localMax.x, localMin.z},
+                {localMin.x, localMax.z}, {localMax.x, localMax.z},
+                {(localMin.x + localMax.x) * 0.5, (localMin.z + localMax.z) * 0.5}
+        };
+        for (double[] sample : samples) {
+            Vec3 w = toWorld(new Vec3(sample[0] - comLocal.x, localMin.y - comLocal.y, sample[1] - comLocal.z));
+            BlockPos p = BlockPos.containing(w.x, w.y, w.z);
+            if (!level.hasChunkAt(p)) {
+                continue;
+            }
+            highest = Math.max(highest,
+                    level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, p.getX(), p.getZ()));
+            any = true;
+        }
+        return any ? highest : Double.NaN;
+    }
+
+    /** スリープ中でも「まだ支えられているか」を確認する。 */
+    private boolean stillSupported(ServerLevel level) {
+        double ground = terrainHeight(level);
+        if (Double.isNaN(ground)) {
+            return false;
+        }
+        double gap = lowestPoint() - ground;
+        return Math.abs(gap) <= 0.05;
     }
 
     // ------------------------------------------------------------------

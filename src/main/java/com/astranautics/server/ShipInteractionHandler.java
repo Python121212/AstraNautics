@@ -21,7 +21,7 @@ import java.util.UUID;
 public final class ShipInteractionHandler {
 
     /** 打撃のインパルス [N·s]。 */
-    private static final double PUNCH_IMPULSE = 1500.0;
+    private static final double PUNCH_IMPULSE = 3500.0;
     /** 連打で角速度が積み上がらないようにするクールダウン [tick]。 */
     private static final long PUNCH_COOLDOWN_TICKS = 8;
     /** プレイヤーごとの最終打撃時刻。 */
