@@ -22,11 +22,8 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Set up Gradle
-        uses: actions/setup-gradle@v3
-        with:
-          gradle-wrapper-file: gradlew
-          gradle-wrapper-checksum: '' # 自動生成
+      - name: Make gradlew executable
+        run: chmod +x gradlew
 
       - name: Build mod (Forge 1.20.1)
         run: ./gradlew build -x test
