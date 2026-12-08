@@ -63,6 +63,12 @@ jobs:
           unzip -l "$JAR" | grep -q 'data/astranautics/dimension_type/space.json'
           unzip -l "$JAR" | grep -q 'icon.png'
           unzip -l "$JAR" | grep -q 'com/astranautics/AstraNautics.class'
+          # リソース（ブロック定義・テクスチャ・言語）が同梱されているか
+          unzip -l "$JAR" | grep -q 'assets/astranautics/blockstates/assembler.json'
+          unzip -l "$JAR" | grep -q 'assets/astranautics/models/block/assembler.json'
+          unzip -l "$JAR" | grep -q 'assets/astranautics/textures/block/assembler.png'
+          unzip -l "$JAR" | grep -q 'assets/astranautics/lang/ja_jp.json'
+          unzip -l "$JAR" | grep -q 'data/astranautics/loot_tables/blocks/assembler.json'
 
       - name: Upload jar
         uses: actions/upload-artifact@v4

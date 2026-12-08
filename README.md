@@ -22,9 +22,25 @@ Create や Create Aeronautics、Sable は**使用しません**（設計のみ�
 
 ## ダウンロード
 
-**v0.1.0（Phase 0 / ロード確認用スタブ）**
+**v0.3.0（Phase 0 / 専用タブ + 組立器）**
 
 https://github.com/Python121212/AstraNautics/releases/latest
+
+## ブロック
+
+### 組立器（Assembler）
+
+金属のパネルにレバーが付いたブロック。専用タブ（AstraNautics）から入手できます。
+
+1. 好きな形にブロックを積む
+2. その一部として**組立器**を置く
+3. 組立器を**右クリック**
+
+繋がっているブロック群（上限 512 個）がその場から消え、**1 つの構造体**として物理演算されます。
+質量はブロック種別から自動計算（木 500kg / 石 2,000kg など）。
+
+- 解体：`/astranautics unassemble`（近くの構造体をブロックに戻す）
+- 自動化・グルーによる範囲指定は Phase 2 で実装予定
 
 ## 現在の状態（Phase 0）
 
@@ -32,6 +48,7 @@ https://github.com/Python121212/AstraNautics/releases/latest
 - [x] 読み込み確認用 jar（MOD がロードされるだけのスタブ）→ v0.1.0
 - [x] MOD アイコン
 - [x] 高さ **1,504**（`-64` 〜 `1,440`）のテスト用ディメンション `astranautics:space`
+- [x] **専用クリエイティブタブ + 組立器（Assembler）** → v0.3.0
 - [x] **動く構造体（サブレベル）基盤** → v0.2.0
   - 剛体（質量・慣性テンソル・姿勢クォータニオン）
   - 指数大気モデル（SI）と重力の逆二乗則
@@ -45,7 +62,8 @@ https://github.com/Python121212/AstraNautics/releases/latest
 ### テスト用コマンド（v0.2.0）
 
 ```
-/astranautics spawn          # 足元に 7x7 の板（2層）を生成
+/astranautics spawn          # 足元に 7x7 の板（2層）を生成（デバッグ用）
+/astranautics unassemble     # 近くの構造体をブロックに戻す
 /astranautics spawn 6        # 半径を指定
 /astranautics info           # 質量・高度・速度を表示
 /astranautics clear          # このディメンションの構造体を全消去
