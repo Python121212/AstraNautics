@@ -1,4 +1,10 @@
 {
   "astranautics.mod_name": "AstraNautics",
-  "astranautics.phase0.loaded": "AstraNautics 読み込み完了"
+  "astranautics.phase0.loaded": "AstraNautics 読み込み完了",
+  "itemGroup.astranautics": "AstraNautics",
+  "block.astranautics.assembler": "組立器",
+  "astranautics.message.assembled": "%s ブロック（%s kg）を構造体として物理化しました",
+  "astranautics.message.too_large": "構造体が大きすぎます（上限 %s ブロック）",
+  "astranautics.message.empty": "組み立てられるブロックがありません",
+  "astranautics.message.disassembled": "ブロックに戻しました"
 }

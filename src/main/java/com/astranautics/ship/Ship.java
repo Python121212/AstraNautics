@@ -39,6 +39,9 @@ public final class Ship {
     private final int id;
     private final Map<BlockPos, BlockState> blocks;
 
+    /** 組立元のワールド座標（コマンド生成時は null）。 */
+    private final BlockPos originBlock;
+
     /** 重心のワールド座標 [m] */
     private Vec3 position;
     private Quaternionf rotation = new Quaternionf();
@@ -64,9 +67,10 @@ public final class Ship {
 
     private boolean onGround;
 
-    public Ship(int id, Map<BlockPos, BlockState> blocks, Vec3 origin, Quaternionf rotation) {
+    public Ship(int id, Map<BlockPos, BlockState> blocks, BlockPos originBlock, Vec3 origin, Quaternionf rotation) {
         this.id = id;
         this.blocks = Collections.unmodifiableMap(new LinkedHashMap<>(blocks));
+        this.originBlock = originBlock;
         rebuild();
         this.rotation = new Quaternionf(rotation).normalize();
         this.position = origin.add(rotate(this.rotation, this.comLocal));
@@ -331,6 +335,10 @@ public final class Ship {
 
     public int getId() {
         return id;
+    }
+
+    public BlockPos getOriginBlock() {
+        return originBlock;
     }
 
     public Map<BlockPos, BlockState> getBlocks() {

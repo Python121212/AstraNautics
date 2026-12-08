@@ -60,6 +60,6 @@ public final class ServerEvents {
                 blocks.put(new BlockPos(x, -2, z), hull);
             }
         }
-        return ShipManager.get(level).spawn(origin, blocks);
+        return ShipManager.get(level).spawn(null, origin, blocks);
     }
 }

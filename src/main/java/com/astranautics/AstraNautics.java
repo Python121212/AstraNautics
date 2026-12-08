@@ -1,6 +1,9 @@
 package com.astranautics;
 
 import com.astranautics.network.ModNetwork;
+import com.astranautics.registry.ModBlocks;
+import com.astranautics.registry.ModCreativeTabs;
+import com.astranautics.registry.ModItems;
 import com.mojang.logging.LogUtils;
 import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.fml.common.Mod;
@@ -33,6 +36,11 @@ public final class AstraNautics {
 
         modEventBus.addListener(this::commonSetup);
         modEventBus.addListener(this::clientSetup);
+
+        // レジストリ（ブロック / アイテム / クリエイティブタブ）
+        ModBlocks.register(modEventBus);
+        ModItems.register(modEventBus);
+        ModCreativeTabs.register(modEventBus);
 
         // サーバー → クライアントの同期チャンネル（両サイドで登録する）
         ModNetwork.register();

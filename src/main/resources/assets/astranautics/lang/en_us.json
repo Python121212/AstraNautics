@@ -1,4 +1,10 @@
 {
   "astranautics.mod_name": "AstraNautics",
-  "astranautics.phase0.loaded": "AstraNautics loaded"
+  "astranautics.phase0.loaded": "AstraNautics loaded",
+  "itemGroup.astranautics": "AstraNautics",
+  "block.astranautics.assembler": "Assembler",
+  "astranautics.message.assembled": "Assembled %s blocks (%s kg) into a physics body",
+  "astranautics.message.too_large": "Structure too large (limit: %s blocks)",
+  "astranautics.message.empty": "Nothing to assemble here",
+  "astranautics.message.disassembled": "Disassembled back into blocks"
 }

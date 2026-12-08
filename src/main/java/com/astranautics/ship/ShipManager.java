@@ -57,9 +57,9 @@ public final class ShipManager {
     }
 
     /** ブロック構成から構造体を生成する（Phase 0 ではコマンドから呼ぶ）。 */
-    public Ship spawn(Vec3 origin, Map<BlockPos, BlockState> blocks) {
+    public Ship spawn(BlockPos originBlock, Vec3 origin, Map<BlockPos, BlockState> blocks) {
         int id = nextId++;
-        Ship ship = new Ship(id, blocks, origin, new Quaternionf());
+        Ship ship = new Ship(id, blocks, originBlock, origin, new Quaternionf());
         ships.put(id, ship);
         ModNetwork.toLevel(level, new ShipCreatePacket(ship, level.dimension().location()));
         return ship;

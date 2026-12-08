@@ -6,6 +6,7 @@ import com.mojang.brigadier.context.CommandContext;
 
 import com.astranautics.ship.Ship;
 import com.astranautics.ship.ShipManager;
+import com.astranautics.ship.StructureAssembler;
 
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -33,6 +34,8 @@ public final class ModCommands {
                         .executes(ctx -> spawn(ctx, 3))
                         .then(Commands.argument("radius", IntegerArgumentType.integer(1, 16))
                                 .executes(ctx -> spawn(ctx, IntegerArgumentType.getInteger(ctx, "radius")))))
+                .then(Commands.literal("unassemble")
+                        .executes(ModCommands::unassemble))
                 .then(Commands.literal("clear")
                         .executes(ModCommands::clear))
                 .then(Commands.literal("info")
@@ -45,6 +48,22 @@ public final class ModCommands {
         ctx.getSource().sendSuccess(
                 () -> Component.literal("[AstraNautics] 構造体 #" + ship.getId() + " を生成: " + ship.describe()),
                 true);
+        return 1;
+    }
+
+    private static int unassemble(CommandContext<CommandSourceStack> ctx) {
+        ServerLevel level = ctx.getSource().getLevel();
+        Ship ship = StructureAssembler.nearest(level, ctx.getSource().getPosition(), 48.0);
+        if (ship == null) {
+            ctx.getSource().sendSuccess(
+                    () -> Component.literal("[AstraNautics] 近くに構造体がありません"), false);
+            return 0;
+        }
+        int blocks = ship.getBlocks().size();
+        StructureAssembler.disassemble(level, ship);
+        ctx.getSource().sendSuccess(
+                () -> Component.literal("[AstraNautics] 構造体 #" + ship.getId() + " を解体し、"
+                        + blocks + " ブロックを戻しました"), true);
         return 1;
     }
 
