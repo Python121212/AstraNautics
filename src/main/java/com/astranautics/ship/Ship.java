@@ -438,6 +438,7 @@ public final class Ship {
 
         integrateRotation(dt);
         int contacts = solveContacts(level, dt);
+        resolveWalls(level);
         rescueIfFallenOutOfWorld(level);
         onGround = contacts > 0;
         settle();
@@ -490,7 +491,7 @@ public final class Ship {
 
     public String debugString() {
         return String.format(
-                "ship#%d pos=(%.2f, %.2f, %.2f) mass=%.0fkg vel=%.2fm/s omega=%.2frad/s ground=%.2f pen=%.3f lowest=%.2f onGround=%s sleeping=%s",
+                "ship#%d pos=(%.2f, %.2f, %.2f) mass=%.0fkg vel=%.2fm/s omega=%.2frad/s contact=%d ground=%.2f pen=%.3f lowest=%.2f onGround=%s sleeping=%s",
                 id, position.x, position.y, position.z, mass, velocity.length(), angularVelocity.length(),
                 contactCount, groundHeight, maxPenetration, lowestPoint(), onGround, sleeping);
     }
@@ -593,11 +594,15 @@ public final class Ship {
     }
 
     /**
-     * 接触ソルバ（支承）。
+     * 接触ソルバ（縦方向）。
      *
-     * <p>接触点を小さな球とみなし、地形ブロックの衝突形状とのめり込みを
-     * <b>法線方向すべて</b>で解く。真下だけでなく横（崖・壁）からのめり込みも
-     * 押し戻すので、傾いた構造体が地面や壁に食い込まない。</p>
+     * <p>接触点ごとに、その列の地面の上端からのめり込み量を求め、上向きの
+     * ばね力・減衰力を与える。点ごとに力を加えるので片側だけ接地すれば自然に傾き、
+     * 平らなら平らに落ち着く。</p>
+     *
+     * <p><b>横方向はここでは扱わない。</b> 点に横方向の力を加えると、同じ点で法線が
+     * 上下左右に切り替わってトルクを注入し続け、構造体が回り続ける。
+     * 横は {@link #resolveWalls} で剛体として平行移動させる。</p>
      *
      * @return 接触点の数
      */
@@ -614,68 +619,39 @@ public final class Ship {
 
         int contacts = 0;
         double deepest = 0.0;
-        BlockPos.MutableBlockPos probe = new BlockPos.MutableBlockPos();
+        double nearestGround = Double.NaN;
 
         for (Vec3 local : contactPoints) {
             Vec3 point = toWorld(local);
-
-            // その点で最も深い接触だけを使う（同じ点で二重に力を入れない）
-            Vec3 bestNormal = null;
-            double bestPen = 0.0;
-
-            int bx0 = Mth.floor(point.x - CONTACT_RADIUS);
-            int bx1 = Mth.floor(point.x + CONTACT_RADIUS);
-            int by0 = Mth.floor(point.y - CONTACT_RADIUS);
-            int by1 = Mth.floor(point.y + CONTACT_RADIUS);
-            int bz0 = Mth.floor(point.z - CONTACT_RADIUS);
-            int bz1 = Mth.floor(point.z + CONTACT_RADIUS);
-
-            for (int bx = bx0; bx <= bx1; bx++) {
-                for (int by = by0; by <= by1; by++) {
-                    for (int bz = bz0; bz <= bz1; bz++) {
-                        probe.set(bx, by, bz);
-                        if (!level.hasChunkAt(probe)) {
-                            continue;
-                        }
-                        BlockState state = level.getBlockState(probe);
-                        if (state.isAir()) {
-                            continue;
-                        }
-                        net.minecraft.world.phys.shapes.VoxelShape shape =
-                                state.getCollisionShape(level, probe);
-                        if (shape.isEmpty()) {
-                            continue;
-                        }
-                        double[] hit = contact(point, shape.bounds().move(bx, by, bz));
-                        if (hit == null || hit[3] <= bestPen) {
-                            continue;
-                        }
-                        bestPen = hit[3];
-                        bestNormal = new Vec3(hit[0], hit[1], hit[2]);
-                    }
-                }
+            double ground = groundHeightAt(level, point);
+            if (Double.isNaN(ground)) {
+                continue;
+            }
+            if (Double.isNaN(nearestGround) || ground < nearestGround) {
+                nearestGround = ground;
             }
 
-            if (bestNormal == null) {
+            // 球の半径ぶんの余裕を持たせる（地表ちょうどでも接触とみなす）
+            double penetration = ground - point.y + CONTACT_RADIUS;
+            if (penetration <= 0.0) {
                 continue;
             }
             contacts++;
-            deepest = Math.max(deepest, bestPen);
+            deepest = Math.max(deepest, penetration);
 
             Vec3 r = point.subtract(position);
             Vec3 pointVelocity = velocity.add(angularVelocity.cross(r));
-            double vn = pointVelocity.dot(bestNormal);
-            double normalForce = stiffness * bestPen - damping * vn;
+            double normalForce = stiffness * penetration - damping * pointVelocity.y;
             if (normalForce <= 0.0) {
                 continue;
             }
             double impulse = Math.min(normalForce * dt, maxImpulse);
-            applyImpulseAt(bestNormal.scale(impulse), point);
+            applyImpulseAt(new Vec3(0.0, impulse, 0.0), point);
         }
 
         this.maxPenetration = deepest;
         this.contactCount = contacts;
-        this.groundHeight = groundHeightAt(level, toWorld(new Vec3(0.0, localMin.y - comLocal.y, 0.0)));
+        this.groundHeight = nearestGround;
 
         // 深くめり込んだときだけ位置補正（抜け出せない状態の救済）
         if (deepest > 0.35) {
@@ -686,53 +662,75 @@ public final class Ship {
     }
 
     /**
-     * 点（半径 {@link #CONTACT_RADIUS} の球）と箱の接触。
+     * 崖・壁への横方向のめり込みを、<b>剛体の平行移動</b>で解消する。
      *
-     * @return {@code {nx, ny, nz, めり込み量}}、接触していなければ {@code null}
+     * <p>点に横方向の力を加える方法だと回転を誘発するので、ここでは姿勢を変えずに
+     * 構造体そのものを押し出す。1 ステップあたりの移動量は制限する。</p>
      */
-    private static double[] contact(Vec3 p, AABB box) {
-        double r = CONTACT_RADIUS;
-        double cx = Mth.clamp(p.x, box.minX, box.maxX);
-        double cy = Mth.clamp(p.y, box.minY, box.maxY);
-        double cz = Mth.clamp(p.z, box.minZ, box.maxZ);
-        double dx = p.x - cx;
-        double dy = p.y - cy;
-        double dz = p.z - cz;
-        double outside = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    private void resolveWalls(ServerLevel level) {
+        double pushX = 0.0;
+        double pushZ = 0.0;
+        boolean hit = false;
 
-        if (outside > 1.0e-6) {
-            // 外側: 表面までの距離が半径未満なら接触
-            if (outside >= r) {
-                return null;
+        for (Vec3 local : contactPoints) {
+            Vec3 point = toWorld(local);
+            BlockPos bp = BlockPos.containing(point);
+            if (!level.hasChunkAt(bp)) {
+                continue;
             }
-            return new double[] {dx / outside, dy / outside, dz / outside, r - outside};
+            BlockState state = level.getBlockState(bp);
+            if (state.isAir()) {
+                continue;
+            }
+            net.minecraft.world.phys.shapes.VoxelShape shape = state.getCollisionShape(level, bp);
+            if (shape.isEmpty()) {
+                continue;
+            }
+            AABB box = shape.bounds().move(bp.getX(), bp.getY(), bp.getZ());
+            if (!box.contains(point)) {
+                continue;
+            }
+            // ブロック上端の近くにいるなら「床に乗っている」ので横には押さない
+            if (box.maxY - point.y < 0.1) {
+                continue;
+            }
+            hit = true;
+            double ex1 = point.x - box.minX;
+            double ex2 = box.maxX - point.x;
+            double ez1 = point.z - box.minZ;
+            double ez2 = box.maxZ - point.z;
+            double min = Math.min(Math.min(ex1, ex2), Math.min(ez1, ez2));
+            if (min == ex1) {
+                pushX = Math.min(pushX, -(ex1 + 1.0e-3));
+            } else if (min == ex2) {
+                pushX = Math.max(pushX, ex2 + 1.0e-3);
+            } else if (min == ez1) {
+                pushZ = Math.min(pushZ, -(ez1 + 1.0e-3));
+            } else {
+                pushZ = Math.max(pushZ, ez2 + 1.0e-3);
+            }
         }
 
-        // 内側: 押し出し方向を選ぶ
-        double ex1 = p.x - box.minX;
-        double ex2 = box.maxX - p.x;
-        double ey1 = p.y - box.minY;
-        double ey2 = box.maxY - p.y;
-        double ez1 = p.z - box.minZ;
-        double ez2 = box.maxZ - p.z;
+        if (!hit) {
+            return;
+        }
 
-        double horiz = Math.min(Math.min(ex1, ex2), Math.min(ez1, ez2));
-
-        // 下向き(-Y)には絶対に押し出さない（地面を突き抜けて落下する原因になる）。
-        // ブロックの上半分にいるなら「床に乗っている」とみなして上へ逃がす。
-        if (ey2 <= 0.6 || ey2 <= horiz) {
-            return new double[] {0.0, 1.0, 0.0, r + ey2};
+        double limit = 0.05;
+        double dx = Mth.clamp(pushX, -limit, limit);
+        double dz = Mth.clamp(pushZ, -limit, limit);
+        if (dx != 0.0) {
+            position = position.add(dx, 0.0, 0.0);
+            if (Math.signum(velocity.x) != Math.signum(dx)) {
+                velocity = new Vec3(0.0, velocity.y, velocity.z);
+            }
         }
-        if (ex1 <= ex2 && ex1 <= ez1 && ex1 <= ez2) {
-            return new double[] {-1.0, 0.0, 0.0, r + ex1};
+        if (dz != 0.0) {
+            position = position.add(0.0, 0.0, dz);
+            if (Math.signum(velocity.z) != Math.signum(dz)) {
+                velocity = new Vec3(velocity.x, velocity.y, 0.0);
+            }
         }
-        if (ex2 <= ez1 && ex2 <= ez2) {
-            return new double[] {1.0, 0.0, 0.0, r + ex2};
-        }
-        if (ez1 <= ez2) {
-            return new double[] {0.0, 0.0, -1.0, r + ez1};
-        }
-        return new double[] {0.0, 0.0, 1.0, r + ez2};
+        angularVelocity = angularVelocity.scale(0.5);
     }
 
     /** 底面ブロックの底面中心（ローカル空間 [m]）。 */

@@ -4,6 +4,7 @@ import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 
+import com.astranautics.AstraNautics;
 import com.astranautics.ship.Ship;
 import com.astranautics.ship.ShipManager;
 import com.astranautics.ship.StructureAssembler;
@@ -31,19 +32,32 @@ public final class ModCommands {
         dispatcher.register(Commands.literal("astranautics")
                 .requires(source -> source.hasPermission(2))
                 .then(Commands.literal("spawn")
-                        .executes(ctx -> spawn(ctx, 3))
+                        .executes(ctx -> guard(ctx, () -> spawn(ctx, 3)))
                         .then(Commands.argument("radius", IntegerArgumentType.integer(1, 16))
-                                .executes(ctx -> spawn(ctx, IntegerArgumentType.getInteger(ctx, "radius")))))
+                                .executes(ctx -> guard(ctx, () ->
+                                        spawn(ctx, IntegerArgumentType.getInteger(ctx, "radius"))))))
                 .then(Commands.literal("unassemble")
-                        .executes(ModCommands::unassemble))
+                        .executes(ctx -> guard(ctx, () -> unassemble(ctx))))
                 .then(Commands.literal("clear")
-                        .executes(ModCommands::clear))
+                        .executes(ctx -> guard(ctx, () -> clear(ctx))))
                 .then(Commands.literal("upright")
-                        .executes(ModCommands::upright))
+                        .executes(ctx -> guard(ctx, () -> upright(ctx))))
                 .then(Commands.literal("wake")
-                        .executes(ModCommands::wake))
+                        .executes(ctx -> guard(ctx, () -> wake(ctx))))
                 .then(Commands.literal("info")
-                        .executes(ModCommands::info)));
+                        .executes(ctx -> guard(ctx, () -> info(ctx)))));
+    }
+
+    /** 例外を握りつぶさず、原因をチャットとログに出す。 */
+    private static int guard(CommandContext<CommandSourceStack> ctx, java.util.function.IntSupplier body) {
+        try {
+            return body.getAsInt();
+        } catch (Throwable t) {
+            AstraNautics.LOGGER.error("AstraNautics: command failed", t);
+            String message = t.getClass().getSimpleName() + ": " + t.getMessage();
+            ctx.getSource().sendFailure(Component.literal("[AstraNautics] 内部エラー " + message));
+            return 0;
+        }
     }
 
     private static int spawn(CommandContext<CommandSourceStack> ctx, int radius) {

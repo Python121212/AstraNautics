@@ -103,7 +103,14 @@ public final class ShipManager {
             }
             double stepDt = TICK_SECONDS / steps;
             for (int i = 0; i < steps; i++) {
-                ship.step(level, stepDt);
+                try {
+                    ship.step(level, stepDt);
+                } catch (RuntimeException e) {
+                    // 1 隻の異常でサーバーを止めない
+                    com.astranautics.AstraNautics.LOGGER.error(
+                            "AstraNautics: ship #" + ship.getId() + " step failed", e);
+                    break;
+                }
             }
         }
 
