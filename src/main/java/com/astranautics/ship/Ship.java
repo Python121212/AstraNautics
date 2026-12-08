@@ -215,6 +215,76 @@ public final class Ship {
         return apply(rotation, position, local);
     }
 
+    /** 方向ベクトルをローカル → ワールドへ回転する。 */
+    public Vec3 rotateToWorld(Vec3 local) {
+        return rotate(rotation, local);
+    }
+
+    /** 方向ベクトルをワールド → ローカルへ回転する。 */
+    public Vec3 rotateToLocal(Vec3 world) {
+        Vector3f f = new Vector3f((float) world.x, (float) world.y, (float) world.z);
+        new Quaternionf(rotation).conjugate().transform(f);
+        return new Vec3(f.x, f.y, f.z);
+    }
+
+    /** ワールドの AABB をローカル空間の AABB に変換する（8 隅を変換して包む）。 */
+    public AABB localAABB(AABB worldBox) {
+        double minX = Double.MAX_VALUE;
+        double minY = Double.MAX_VALUE;
+        double minZ = Double.MAX_VALUE;
+        double maxX = -Double.MAX_VALUE;
+        double maxY = -Double.MAX_VALUE;
+        double maxZ = -Double.MAX_VALUE;
+        for (int i = 0; i < 8; i++) {
+            double x = (i & 1) == 0 ? worldBox.minX : worldBox.maxX;
+            double y = (i & 2) == 0 ? worldBox.minY : worldBox.maxY;
+            double z = (i & 4) == 0 ? worldBox.minZ : worldBox.maxZ;
+            Vec3 local = toLocal(new Vec3(x, y, z));
+            minX = Math.min(minX, local.x);
+            minY = Math.min(minY, local.y);
+            minZ = Math.min(minZ, local.z);
+            maxX = Math.max(maxX, local.x);
+            maxY = Math.max(maxY, local.y);
+            maxZ = Math.max(maxZ, local.z);
+        }
+        return new AABB(minX, minY, minZ, maxX, maxY, maxZ);
+    }
+
+    /** ブロック 1 個のローカル空間 AABB [m]。 */
+    public AABB blockLocalAABB(BlockPos pos) {
+        double x = pos.getX() - comLocal.x;
+        double y = pos.getY() - comLocal.y;
+        double z = pos.getZ() - comLocal.z;
+        return new AABB(x, y, z, x + 1.0, y + 1.0, z + 1.0);
+    }
+
+    public boolean hasBlock(BlockPos localPos) {
+        return blocks.containsKey(localPos);
+    }
+
+    public BlockState blockAt(BlockPos localPos) {
+        return blocks.get(localPos);
+    }
+
+    /**
+     * ワールドの 1 点にインパルス [N·s] を加える（打撃）。
+     * 平行移動と回転の両方に効く。
+     */
+    public void applyImpulse(Vec3 worldPoint, Vec3 impulse) {
+        velocity = velocity.add(impulse.scale(1.0 / mass));
+        Vec3 r = worldPoint.subtract(position);
+        Vec3 torqueWorld = r.cross(impulse);
+        Vec3 torqueLocal = rotateToLocal(torqueWorld);
+        Vector3f t = new Vector3f((float) torqueLocal.x, (float) torqueLocal.y, (float) torqueLocal.z);
+        inverseInertia.transform(t);
+        Vec3 omegaLocal = new Vec3(t.x, t.y, t.z);
+        angularVelocity = angularVelocity.add(rotateToWorld(omegaLocal));
+        angularVelocity = new Vec3(
+                Mth.clamp(angularVelocity.x, -8.0, 8.0),
+                Mth.clamp(angularVelocity.y, -8.0, 8.0),
+                Mth.clamp(angularVelocity.z, -8.0, 8.0));
+    }
+
     /** そのワールド座標の足元が、この構造体のブロックの上にあるか。 */
     public boolean isStandingOn(Vec3 worldFeet) {
         Vec3 local = toLocal(worldFeet);

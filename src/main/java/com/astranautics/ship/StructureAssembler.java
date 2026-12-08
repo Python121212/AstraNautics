@@ -28,6 +28,14 @@ public final class StructureAssembler {
     /** 1 回で組み立てられる最大ブロック数。 */
     public static final int MAX_BLOCKS = 512;
 
+    /** 組立モード。 */
+    public enum Mode {
+        /** 繋がっているブロックを全部（グルー相当・暫定）。 */
+        CONNECTED,
+        /** 仕様どおり「組立器自身 + 真下のブロック」だけ。 */
+        MINIMAL
+    }
+
     public enum Status {
         SUCCESS,
         EMPTY,
@@ -42,6 +50,29 @@ public final class StructureAssembler {
 
     /** アセンブラを起点に、繋がっているブロックを 1 つの構造体にする。 */
     public static Result assemble(ServerLevel level, BlockPos assemblerPos) {
+        return assemble(level, assemblerPos, Mode.CONNECTED);
+    }
+
+    public static Result assemble(ServerLevel level, BlockPos assemblerPos, Mode mode) {
+        if (mode == Mode.MINIMAL) {
+            return assembleMinimal(level, assemblerPos);
+        }
+        return assembleConnected(level, assemblerPos);
+    }
+
+    /** 仕様どおり：組立器自身 + 真下のブロックのみ。 */
+    private static Result assembleMinimal(ServerLevel level, BlockPos assemblerPos) {
+        List<BlockPos> collected = new ArrayList<>();
+        collected.add(assemblerPos);
+        BlockPos below = assemblerPos.below();
+        BlockState belowState = level.getBlockState(below);
+        if (!belowState.isAir() && !belowState.hasBlockEntity()) {
+            collected.add(below);
+        }
+        return buildShip(level, collected);
+    }
+
+    private static Result assembleConnected(ServerLevel level, BlockPos assemblerPos) {
         Set<BlockPos> visited = new HashSet<>();
         Deque<BlockPos> queue = new ArrayDeque<>();
         List<BlockPos> collected = new ArrayList<>();
@@ -62,6 +93,20 @@ public final class StructureAssembler {
             }
         }
 
+        if (collected.isEmpty()) {
+            return new Result(Status.EMPTY, null, 0,
+                    Component.translatable("astranautics.message.empty"));
+        }
+        if (collected.size() >= MAX_BLOCKS) {
+            return new Result(Status.TOO_LARGE, null, collected.size(),
+                    Component.translatable("astranautics.message.too_large", MAX_BLOCKS));
+        }
+
+        return buildShip(level, collected);
+    }
+
+    /** 集めたブロックから構造体を作る。 */
+    private static Result buildShip(ServerLevel level, List<BlockPos> collected) {
         if (collected.isEmpty()) {
             return new Result(Status.EMPTY, null, 0,
                     Component.translatable("astranautics.message.empty"));

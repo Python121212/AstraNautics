@@ -38,7 +38,12 @@ public class AssemblerBlock extends Block {
             return InteractionResult.SUCCESS;
         }
 
-        StructureAssembler.Result result = StructureAssembler.assemble(serverLevel, pos);
+        // 通常: 繋がっているブロック全体（グルー相当・暫定）
+        // スニーク: 仕様どおり「組立器自身 + 真下のブロック」のみ
+        StructureAssembler.Mode mode = player.isShiftKeyDown()
+                ? StructureAssembler.Mode.MINIMAL
+                : StructureAssembler.Mode.CONNECTED;
+        StructureAssembler.Result result = StructureAssembler.assemble(serverLevel, pos, mode);
         player.displayClientMessage(result.message(), true);
 
         return result.status() == StructureAssembler.Status.SUCCESS

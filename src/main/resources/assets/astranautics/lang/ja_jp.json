@@ -6,5 +6,5 @@
   "astranautics.message.assembled": "%s ブロック（%s kg）を構造体として物理化しました",
   "astranautics.message.too_large": "構造体が大きすぎます（上限 %s ブロック）",
   "astranautics.message.empty": "組み立てられるブロックがありません",
-  "astranautics.message.disassembled": "ブロックに戻しました"
+  "astranautics.message.disassembled": "%s ブロックを元に戻しました"
 }

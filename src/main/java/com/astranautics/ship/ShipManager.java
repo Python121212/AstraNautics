@@ -13,7 +13,6 @@ import com.astranautics.network.ShipUpdatePacket;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
@@ -56,7 +55,7 @@ public final class ShipManager {
         return ships.size();
     }
 
-    /** ブロック構成から構造体を生成する（Phase 0 ではコマンドから呼ぶ）。 */
+    /** ブロック構成から構造体を生成する。 */
     public Ship spawn(BlockPos originBlock, Vec3 origin, Map<BlockPos, BlockState> blocks) {
         int id = nextId++;
         Ship ship = new Ship(id, blocks, originBlock, origin, new Quaternionf());
@@ -96,40 +95,13 @@ public final class ShipManager {
             }
         }
 
-        carryPlayers();
+        // 乗員の運搬 + 当たり判定（押し出し）
+        PlayerShipCollision.tick(level, ships.values());
 
         // 2 tick ごとに姿勢を同期（帯域節約・docs/DESIGN.md §3.5）
         if (tickCounter % 2 == 0) {
             for (Ship ship : ships.values()) {
                 ModNetwork.toLevel(level, new ShipUpdatePacket(ship));
-            }
-        }
-    }
-
-    /** 構造体の上に立っているプレイヤーを、構造体の移動に追従させる。 */
-    private void carryPlayers() {
-        if (level.players().isEmpty()) {
-            return;
-        }
-        for (ServerPlayer player : level.players()) {
-            Vec3 feet = player.position();
-            for (Ship ship : ships.values()) {
-                if (!ship.isStandingOn(feet)) {
-                    continue;
-                }
-                Vec3 carried = ship.carryFromPrevious(feet);
-                if (carried.distanceToSqr(feet) < 1.0e-8) {
-                    break;
-                }
-                player.teleportTo(carried.x, carried.y, carried.z);
-                player.resetFallDistance();
-                player.setOnGround(true);
-                Vec3 shipVelocity = ship.getVelocity();
-                player.setDeltaMovement(
-                        player.getDeltaMovement().x + shipVelocity.x,
-                        player.getDeltaMovement().y,
-                        player.getDeltaMovement().z + shipVelocity.z);
-                break;
             }
         }
     }

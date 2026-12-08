@@ -42,12 +42,22 @@ public final class ModNetwork {
                 ShipUpdatePacket::decode,
                 ShipUpdatePacket::handle,
                 Optional.of(NetworkDirection.PLAY_TO_CLIENT));
-        CHANNEL.registerMessage(index, ShipRemovePacket.class,
+        CHANNEL.registerMessage(index++, ShipRemovePacket.class,
                 ShipRemovePacket::encode,
                 ShipRemovePacket::decode,
                 ShipRemovePacket::handle,
                 Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+        CHANNEL.registerMessage(index, ShipInteractPacket.class,
+                ShipInteractPacket::encode,
+                ShipInteractPacket::decode,
+                ShipInteractPacket::handle,
+                Optional.of(NetworkDirection.PLAY_TO_SERVER));
         AstraNautics.LOGGER.info("[AstraNautics] ネットワークチャンネル登録完了 (protocol={})", PROTOCOL);
+    }
+
+    /** サーバーへ送る（クライアント専用）。 */
+    public static void toServer(Object message) {
+        CHANNEL.sendToServer(message);
     }
 
     /** そのレベル（ディメンション）の全プレイヤーへ送る。 */
