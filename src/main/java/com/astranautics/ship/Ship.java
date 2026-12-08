@@ -435,18 +435,6 @@ public final class Ship {
         settle();
     }
 
-        Vec3 up = rotateToWorld(new Vec3(0.0, 1.0, 0.0));
-        Vec3 axis = up.cross(new Vec3(0.0, 1.0, 0.0));
-        double sin = axis.length();
-        if (sin < 1.0e-3) {
-            return;
-        }
-        double angle = Math.asin(Math.min(1.0, sin));
-        Vec3 target = axis.normalize().scale(angle * 6.0);
-        Vec3 delta = target.subtract(angularVelocity).scale(Math.min(1.0, 6.0 * dt));
-        angularVelocity = angularVelocity.add(delta);
-    }
-
     /**
      * 接地中の静止処理。
      *
