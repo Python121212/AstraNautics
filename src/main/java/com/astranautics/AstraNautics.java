@@ -1,5 +1,6 @@
 package com.astranautics;
 
+import com.astranautics.network.ModNetwork;
 import com.mojang.logging.LogUtils;
 import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.fml.common.Mod;
@@ -32,6 +33,9 @@ public final class AstraNautics {
 
         modEventBus.addListener(this::commonSetup);
         modEventBus.addListener(this::clientSetup);
+
+        // サーバー → クライアントの同期チャンネル（両サイドで登録する）
+        ModNetwork.register();
 
         LOGGER.info("[AstraNautics] コンストラクタ完了 (mod_id={})", MOD_ID);
     }
