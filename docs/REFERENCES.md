@@ -181,3 +181,110 @@ Create を使わないため **動力ネットワークを自作**する必要�
 | 分裂（2 体に分かれる） | ⬜ Phase 2 |
 | Iron Handle / 持ち上げ | ⬜ Phase 2 以降 |
 | 機能ブロック各種 | ⬜ Phase 2〜5 |
+
+---
+
+## 9. Sable 2.0.6（NeoForge 1.21.1）の実装調査（2026-12-09）
+
+**目的**：参考として「どういう方式で物理化を実現しているか」の**手法のみ**を把握する。
+Sable は **PolyForm Shield License 1.0.0**（コード・アセットとも流用不可）のため、
+**コード・リソースは一切コピーせず、設計方針の比較にのみ使う**（AGENTS.md §3 のクリーンルーム方針）。
+
+対象：`sable-neoforge-1.21.1-2.0.6.zip`（1,271 エントリ / 826 クラス）
+
+### 9.1 全体構成
+
+| 項目 | 内容 |
+|---|---|
+| mod id | `sable`（`dev.ryanhcode.sable`、作者 RyanHCode） |
+| 依存 | NeoForge 21.1.228+ / MC 1.21.1。`flywheel`・`create` は **クライアント任意** |
+| 物理エンジン | **Rapier3D（Rust 製）を JNI で呼ぶ**（`dev.ryanhcode.sable.physics.impl.rapier.Rapier3D`） |
+| ネイティブ | `natives/sable_rapier/sable_rapier_binaries.zip.l4z`（約 9 MB、LZ4 圧縮）を初回起動時に展開・ロード |
+| ライセンス | 本体 PolyForm Shield / 同梱 Rapier は Apache-2.0（`LICENSE-RAPIER`） |
+| Mixin | サーバー 143 + クライアント 85（チャンク・描画・当たり判定・コマンド等を広範囲に差し替え） |
+
+### 9.2 物理の解き方
+
+`PhysicsPipeline`（API）に `prePhysicsTicks` / `physicsTick(double timeStep)` / `postPhysicsTicks` があり、
+**固定タイムステップ**で回している。描画は `getPartialPhysicsTick()` で補間する（＝`IN_PHYSICS_STEP` フラグで実行中を判定）。
+
+- 剛体＝**サブレベル（SubLevel）** 1 つ。`ServerSubLevel` / `ClientSubLevel` に分かれる
+- 質量・重心・慣性テンソルは **コライダからエンジンが計算**（`getMass` / `getCenterOfMass` / `getInertiaTensor`）
+- 拘束：`fixed` / `free` / `generic` の 3 種＋ロープ（`RopePhysicsObject`）
+- API に `applyImpulse` / `applyLinearAndAngularImpulse` / `teleport` / `addBox` を公開
+
+### 9.3 当たり判定の作り方（最重要）
+
+`RapierVoxelColliderBakery` が **ブロックごとに `VoxelShape`（衝突形状）を箱のリストへ分解**し、
+`Rapier3D#createVoxelColliderEntry` → `addBox(min, max)` で
+**複合（compound）ボックスコライダ**として剛体に登録する。
+
+```
+構造体（サブレベル）
+ └─ 複合コライダ
+     ├─ ブロック(0,0,0) の VoxelShape → 箱 1 個
+     ├─ スラブ       の VoxelShape → 箱 1 個（高さ 0.5）
+     └─ 階段         の VoxelShape → 箱 2 個 …以下同様
+```
+
+各箱には `friction` / `restitution` / `volume`（質量）がブロックごとに設定され、
+液体・通過可能ブロックは除外される（`VoxelNeighborhoodState#isLiquid` 等）。
+つまり **「点をサンプルして押し戻す」のではなく「形状同士を厳密に衝突させる」** 方式。
+
+### 9.4 サブレベル（独立座標空間）
+
+- `dev.ryanhcode.sable.sublevel`：`SubLevel` / `ServerSubLevel` / `ClientSubLevel` / `SubLevelContainer`
+- `sublevel/plot`：**専用のチャンク領域（Plot）** を持ち、`ServerLevelPlot` / `ClientLevelPlot` / `PlotChunkHolder` で
+  構造体のブロックを通常ワールドとは別のチャンクとして保持する
+- `entity_collision`：エンティティとサブレベルの当たり判定（`SubLevelEntityCollision`）
+- `tracking_points` / `water_occlusion` / `render` / `storage` / `system`
+
+→ 構造体は「ワールド内のブロックの寄せ集め」ではなく、**独立した座標空間を持つ箱**として扱われる。
+そのため大規模化・描画のバッチ化・保存がしやすい。
+
+### 9.5 機能ブロックの実装方針
+
+`api/block` に役割ごとのインターフェースがある。
+
+| インターフェース | 役割 |
+|---|---|
+| `BlockSubLevelCollisionShape` | ブロック固有の衝突形状をサブレベル用に差し替え |
+| `BlockSubLevelCustomCenterOfMass` | 重心の上書き |
+| `BlockSubLevelDynamicCollider` | 動的に動くコライダ（ピストン等） |
+| `BlockSubLevelLiftProvider` | 揚力（プロペラ） |
+| `BlockEntitySubLevelReactionWheel` | 反動ホイール（姿勢制御） |
+| `BlockEntitySubLevelActor` | 毎tick構造体へ力を与える主体 |
+
+＝ **機能ブロックは「物理エンジンへの力・拘束の供給源」として実装**されている。
+
+### 9.6 AstraNautics との比較
+
+| 項目 | Sable 2.0.6 | AstraNautics v0.6.7 |
+|---|---|---|
+| 物理 | Rapier（Rust, JNI） | **完全自前**（制約によりエンジン利用不可） |
+| 当たり判定 | ブロック形状の**複合箱コライダ**同士 | **接触点サンプル**（28点＋ブロック角）をばねで押し戻す |
+| 質量・慣性 | コライダから計算 | ブロック質量から手計算（同等の結果） |
+| タイムステップ | 固定 + 部分tick補間 | 0.05 s を 2 分割 + 前tick補間（実質同等） |
+| 構造体の保持 | 専用チャンク（Plot） | メモリ上のブロック Map（メッシュ化なし） |
+| 拘束・機能 | 拘束3種＋ロープ＋揚力＋反応輪 | 未実装 |
+| 規模 | 826 クラス | 約 40 クラス |
+
+### 9.7 ここから学ぶべき点（実装方針）
+
+1. **「点サンプル」から「箱コライダ同士」へ**
+   現在の「少しめり込む」問題は、当たり判定が点サンプルであることの原理的な限界。
+   次の段階では **構造体の各ブロックを 1m の箱（あるいは `VoxelShape` の箱）として保持し、
+   地形ボックスとの重なりを OBB vs AABB で解く**方式にすると、めり込みが原理的に消える。
+   自前実装なので、箱 vs 箱の分離軸（SAT）＋逐次インパルスで十分実現できる。
+
+2. **質量・重心・慣性はコライダから計算**
+   箱の集合から質量特性を出す方式にすると、スラブ・階段・部分ブロックにも自然に対応できる（現在はブロック単位の概算）。
+
+3. **固定ステップ＋部分tick補間**はすでに同等。維持する。
+
+4. **機能ブロック＝力の供給源**という設計はそのまま採用できる（プロペラ＝揚力、反動輪＝トルク）。
+
+5. **描画はサブレベル単位でバッチ化**（現状は 1 ブロックずつ）→ Phase 1 の課題。
+
+> 注意：Sable のコード・アセット・ネイティブバイナリは**一切使用しない**。
+> 上記は公開バイナリの構造（クラス名・依存・API 名）から読み取れる**設計方針のみ**の記録である。
