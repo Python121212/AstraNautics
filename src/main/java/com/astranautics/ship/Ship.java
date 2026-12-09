@@ -460,8 +460,9 @@ public final class Ship {
         velocity = new Vec3(velocity.x * 0.82, velocity.y, velocity.z * 0.82);
         angularVelocity = angularVelocity.scale(0.9);
 
-        // 接地中に残った上向き速度は「跳ね」になるので消す（反発係数 0）
-        if (velocity.y > 0.0 && maxPenetration < 0.15) {
+        // 接地中に残った小さな上向き速度は「跳ね」になるので消す（反発係数 0）。
+        // 深くめり込んだ状態から押し上げる分（0.6 m/s 以上）は残す。
+        if (velocity.y > 0.0 && velocity.y < 0.6) {
             velocity = new Vec3(velocity.x, 0.0, velocity.z);
         }
 
