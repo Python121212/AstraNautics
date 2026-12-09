@@ -63,14 +63,20 @@ public final class ShipInteractionHandler {
             Vec3 view = player.getViewVector(1.0F).normalize();
             // 下向きの成分は地面に受け止められるので、そのまま入れると
             // 地面に押し込まれてばねで跳ね返る（トランポリン化）原因になる。
+            // 打撃は常に水平方向。上向き成分が入ると構造体が打ち上げられて
+            // 「ジャンプ」してしまうため、視線の水平成分だけを使う。
+            Vec3 horizontal = new Vec3(view.x, 0.0, view.z);
             Vec3 direction;
-            if (view.y < 0.0) {
-                Vec3 horizontal = new Vec3(view.x, 0.0, view.z);
-                direction = horizontal.lengthSqr() > 1.0e-6
-                        ? horizontal.normalize()
-                        : new Vec3(0.0, 1.0, 0.0);
+            if (horizontal.lengthSqr() > 1.0e-4) {
+                direction = horizontal.normalize();
             } else {
-                direction = view.normalize();
+                // 真下/真上を見ているときはプレイヤーの体の向き（水平）
+                var facing = player.getDirection();
+                direction = new Vec3(facing.getStepX(), 0.0, facing.getStepZ());
+                if (direction.lengthSqr() < 1.0e-4) {
+                    direction = new Vec3(0.0, 0.0, 1.0);
+                }
+                direction = direction.normalize();
             }
             Vec3 applyPoint = ship.getPosition().add(hitPoint.subtract(ship.getPosition()).scale(0.6));
             ship.applyImpulse(applyPoint, direction.scale(PUNCH_IMPULSE));

@@ -460,10 +460,14 @@ public final class Ship {
         velocity = new Vec3(velocity.x * 0.82, velocity.y, velocity.z * 0.82);
         angularVelocity = angularVelocity.scale(0.9);
 
-        // 接地中に残った小さな上向き速度は「跳ね」になるので消す（反発係数 0）。
-        // 深くめり込んだ状態から押し上げる分（0.6 m/s 以上）は残す。
-        if (velocity.y > 0.0 && velocity.y < 0.6) {
-            velocity = new Vec3(velocity.x, 0.0, velocity.z);
+        // 跳ね返りは減衰比 1.0（臨界減衰）で抑える。
+        // ここで上向き速度をクリップすると、接地の押し返し力まで消してしまい
+        // 「沈む → 跳ねる → 沈む」の振動（ガクガク）を起こすので行わない。
+
+        // 静止間際は強めに減衰させて、細かい振動を残さない
+        if (velocity.lengthSqr() < 0.01 && angularVelocity.lengthSqr() < 0.01) {
+            velocity = velocity.scale(0.6);
+            angularVelocity = angularVelocity.scale(0.6);
         }
 
         boolean slow = velocity.lengthSqr() < 4.0e-4 && angularVelocity.lengthSqr() < 4.0e-4;
@@ -651,6 +655,10 @@ public final class Ship {
             if (normalForce <= 0.0) {
                 continue;
             }
+            // ほぼ接触していない状態のノイズで振動しないようデッドゾーンを置く
+            if (penetration < 0.005 && Math.abs(pointVelocity.y) < 0.05) {
+                continue;
+            }
             double impulse = Math.min(normalForce * dt, maxImpulse);
             applyImpulseAt(new Vec3(0.0, impulse, 0.0), point);
         }
@@ -659,9 +667,10 @@ public final class Ship {
         this.contactCount = contacts;
         this.groundHeight = nearestGround;
 
-        // 深くめり込んだときだけ位置補正（抜け出せない状態の救済）
-        if (deepest > 0.35) {
-            position = position.add(0.0, deepest - 0.35, 0.0);
+        // 深くめり込んだときだけ位置補正（抜け出せない状態の救済）。
+        // 一度に大きく動かすと跳ねたように見えるので、段階的に押し上げる。
+        if (deepest > 0.5) {
+            position = position.add(0.0, Math.min(deepest - 0.5, 0.05), 0.0);
         }
 
         return contacts;
@@ -699,6 +708,12 @@ public final class Ship {
         double limit = 0.08;
         double dx = Mth.clamp(push[0], -limit, limit);
         double dz = Mth.clamp(push[1], -limit, limit);
+        if (Math.abs(dx) < 0.01) {
+            dx = 0.0;
+        }
+        if (Math.abs(dz) < 0.01) {
+            dz = 0.0;
+        }
         if (dx != 0.0) {
             position = position.add(dx, 0.0, 0.0);
             if (Math.signum(velocity.x) != Math.signum(dx)) {
