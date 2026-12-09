@@ -69,6 +69,8 @@ public final class Ship {
     private boolean sleeping;
     /** 静止が続いた tick 数（すぐ凍結しないためのヒステリシス）。 */
     private int settledTicks;
+    /** 壁判定の走査位置（ブロックを 1 tick ごとに順番に舐めるため）。 */
+    private int wallCursor;
     /** 直近の接触点数（デバッグ用）。 */
     private int contactCount;
     /** 直近の最大めり込み量 [m]（スリープ判定用）。 */
@@ -690,28 +692,40 @@ public final class Ship {
         for (Vec3 local : contactPoints) {
             hit |= accumulateWallPush(level, toWorld(local), push);
         }
-        // 2) 各ブロックの中心（面の途中に刺さった柱などを検出）
+
+        // 2) ブロック中心（面の途中に刺さった柱などを検出）
         int total = blocks.size();
-        int step = Math.max(1, total / 64);
-        int index = 0;
-        for (BlockPos bp : blocks.keySet()) {
-            if (index++ % step != 0) {
-                continue;
+        if (total > 0) {
+            int perTick = Math.min(total, 32);
+            int start = Math.floorMod(wallCursor, total);
+            int index = 0;
+            for (BlockPos bp : blocks.keySet()) {
+                if (index >= start && index < start + perTick) {
+                    hit |= accumulateWallPush(level, blockWorldCenter(bp), push);
+                    // 角も見る（ブロック同士の境界で食い込むケース）
+                    for (int corner = 0; corner < 8; corner++) {
+                        hit |= accumulateWallPush(level, toWorld(blockLocalCorner(bp, corner)), push);
+                    }
+                }
+                index++;
             }
-            hit |= accumulateWallPush(level, blockWorldCenter(bp), push);
+            wallCursor += perTick;
+            if (total > 0) {
+                wallCursor %= total;
+            }
         }
 
         if (!hit) {
             return;
         }
 
-        double limit = 0.08;
+        double limit = 0.1;
         double dx = Mth.clamp(push[0], -limit, limit);
         double dz = Mth.clamp(push[1], -limit, limit);
-        if (Math.abs(dx) < 0.01) {
+        if (Math.abs(dx) < 0.002) {
             dx = 0.0;
         }
-        if (Math.abs(dz) < 0.01) {
+        if (Math.abs(dz) < 0.002) {
             dz = 0.0;
         }
         if (dx != 0.0) {
@@ -728,6 +742,15 @@ public final class Ship {
         }
         // 壁ずりしている間は回転も落とす
         angularVelocity = angularVelocity.scale(0.6);
+    }
+
+    /** ブロックの角（ローカル空間 [m]）。 */
+    private Vec3 blockLocalCorner(BlockPos pos, int corner) {
+        double eps = 1.0e-3;
+        double x = (corner & 1) == 0 ? pos.getX() + eps : pos.getX() + 1.0 - eps;
+        double y = (corner & 2) == 0 ? pos.getY() + eps : pos.getY() + 1.0 - eps;
+        double z = (corner & 4) == 0 ? pos.getZ() + eps : pos.getZ() + 1.0 - eps;
+        return new Vec3(x - comLocal.x, y - comLocal.y, z - comLocal.z);
     }
 
     /**
