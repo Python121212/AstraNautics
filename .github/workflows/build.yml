@@ -1,0 +1,88 @@
+name: Build
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # gradle-wrapper.jar をリポジトリに含めていないため、CI 側で Gradle を入れる
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.1.1'
+
+      - name: Build with ForgeGradle
+        id: build
+        run: |
+          set -o pipefail
+          gradle build --no-daemon --stacktrace 2>&1 | tee build.log
+
+      # 失敗時のエラー内容をコミットコメントとして残す
+      # （エージェント環境からは Actions のログを取得できないため）
+      - name: Report failure to commit comment
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ ! -f build.log ]; then
+            echo "no build.log" > build.log
+          fi
+          tail -c 55000 build.log > build-error.log
+          gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" \
+            -f body="$(cat build-error.log)" || true
+
+      - name: Inspect jar
+        run: |
+          set -euo pipefail
+          JAR=$(ls build/libs/*.jar | head -1)
+          echo "== $JAR =="
+          ls -l "$JAR"
+          unzip -l "$JAR"
+          echo "== META-INF/mods.toml =="
+          unzip -p "$JAR" META-INF/mods.toml
+          unzip -l "$JAR" | grep -q 'data/astranautics/dimension_type/space.json'
+          unzip -l "$JAR" | grep -q 'icon.png'
+          unzip -l "$JAR" | grep -q 'com/astranautics/AstraNautics.class'
+          # リソース（ブロック定義・テクスチャ・言語）が同梱されているか
+          unzip -l "$JAR" | grep -q 'assets/astranautics/blockstates/assembler.json'
+          unzip -l "$JAR" | grep -q 'assets/astranautics/models/block/assembler.json'
+          unzip -l "$JAR" | grep -q 'assets/astranautics/textures/block/assembler.png'
+          unzip -l "$JAR" | grep -q 'assets/astranautics/lang/ja_jp.json'
+          unzip -l "$JAR" | grep -q 'data/astranautics/loot_tables/blocks/assembler.json'
+
+      - name: Upload jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: astranautics-jar
+          path: build/libs/*.jar
+          if-no-files-found: error
+
+      # タグ push（v*）のときだけ Release を作り、jar を添付する
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: AstraNautics ${{ github.ref_name }}
+          files: build/libs/*.jar
+          generate_release_notes: true
+          draft: false
