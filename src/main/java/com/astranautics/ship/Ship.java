@@ -323,7 +323,7 @@ public final class Ship {
         settledTicks = 0;
 
         Vec3 deltaVelocity = impulse.scale(1.0 / mass);
-        double maxDeltaVelocity = 1.2;
+        double maxDeltaVelocity = 1.5;
         if (deltaVelocity.length() > maxDeltaVelocity) {
             deltaVelocity = deltaVelocity.normalize().scale(maxDeltaVelocity);
         }
@@ -341,8 +341,8 @@ public final class Ship {
             deltaOmega = deltaOmega.normalize().scale(maxDeltaOmega);
         }
         angularVelocity = angularVelocity.add(deltaOmega);
-        if (angularVelocity.length() > 1.5) {
-            angularVelocity = angularVelocity.normalize().scale(1.5);
+        if (angularVelocity.length() > 2.0) {
+            angularVelocity = angularVelocity.normalize().scale(2.0);
         }
     }
 
@@ -412,13 +412,15 @@ public final class Ship {
         velocity = velocity.add(acceleration.scale(dt));
 
         // 衝突判定 → インパルス解決 → 積分（速度を直してから動かす）
-        int count = collectContacts(level);
+        collectContacts(level, dt);
         solveContacts(dt);
 
         position = position.add(velocity.scale(dt));
         integrateRotation(dt);
+        // めり込みは速度を汚さず位置だけで戻す（跳ねない）
+        correctPosition();
         rescueIfFallenOutOfWorld(level);
-        onGround = count > 0;
+        onGround = hasSupportContact();
         settle();
     }
 
@@ -435,25 +437,13 @@ public final class Ship {
             return;
         }
 
-        // 摩擦（ソルバ）でほぼ止まるが、残留の回転だけ軽く落とす
-        angularVelocity = angularVelocity.scale(0.95);
-
-        // 接地中は水平へ落ち着かせる。倒れかけの不安定な姿勢や、
-        // 摩擦で楔のように立った姿勢がそのまま残るのを防ぐ。
-        stabilizeOrientation();
-
         if (maxPenetration > 0.08) {
             settledTicks = 0;
             return;
         }
-        // 大きく傾いた姿勢でスリープすると、倒れるはずの構造体が
-        // ありえない角度のまま固まってしまう。十分に支えられている場合のみ許可する。
-        double uprightness = rotateToWorld(new Vec3(0.0, 1.0, 0.0)).y;
-        if (uprightness < 0.98) {
-            settledTicks = 0;
-            return;
-        }
 
+        // 傾いた姿勢でも、実際に地面に支えられていれば物理的に正しい静止なので
+        // スリープしてよい（onGround は「上向きの支えがある」場合のみ true）。
         boolean slow = velocity.lengthSqr() < 4.0e-4 && angularVelocity.lengthSqr() < 4.0e-4;
         if (slow) {
             settledTicks++;
@@ -512,17 +502,17 @@ public final class Ship {
     }
 
     private void integrateRotation(double dt) {
-        // 角速度の上限（暴走・回り続け防止）
-        double w2 = angularVelocity.lengthSqr();
-        if (w2 > 2.25) {
-            angularVelocity = angularVelocity.normalize().scale(1.5);
+        // 角速度の上限（暴走よけの保険。通常の運動はここに届かない）
+        if (angularVelocity.lengthSqr() > MAX_ANGULAR_SPEED * MAX_ANGULAR_SPEED) {
+            angularVelocity = angularVelocity.normalize().scale(MAX_ANGULAR_SPEED);
         }
 
-        // 空気抵抗 / 接地摩擦による角速度の減衰（これが無いと回り続ける）
-        double damping = onGround ? 5.0 : 0.8;
+        // 空中／接地の減衰。接地中は摩擦が主役なので、減衰は控えめにする
+        // （強すぎると傾いた構造体が倒れず、ありえない角度で固まってしまう）。
+        double damping = onGround ? ANGULAR_DAMPING_GROUND : ANGULAR_DAMPING_AIR;
         double factor = Math.max(0.0, 1.0 - damping * dt);
         angularVelocity = angularVelocity.scale(factor);
-        if (angularVelocity.lengthSqr() < 1.0e-5) {
+        if (angularVelocity.lengthSqr() < 1.0e-7) {
             angularVelocity = Vec3.ZERO;
         }
 
@@ -591,9 +581,25 @@ public final class Ship {
     /** めり込みを許容する量 [m]（これ以下は押し戻さない）。 */
     private static final double SLOP = 0.004;
     /** 反復回数。 */
-    private static final int SOLVER_ITERATIONS = 8;
+    private static final int SOLVER_ITERATIONS = 10;
     /** 接触点の上限（1 ステップあたり）。 */
     private static final int MAX_CONTACTS = 256;
+    /** 1 つの箱・1 つの法線方向あたりの接触点の上限。 */
+    private static final int MAX_CONTACTS_PER_DIRECTION = 4;
+    /** 接触を「予告」する余白 [m]（投機的接触）。 */
+    private static final double MARGIN = 0.05;
+    /** 余白の上限 [m]（高速時）。 */
+    private static final double MAX_MARGIN = 0.4;
+    /** めり込みを位置で押し戻す割合。 */
+    private static final double POSITION_CORRECTION = 0.5;
+    /** 1 ステップで押し戻す上限 [m]。 */
+    private static final double MAX_CORRECTION = 0.05;
+    /** 接地中の角速度の減衰 [1/s]。 */
+    private static final double ANGULAR_DAMPING_GROUND = 0.6;
+    /** 空中の角速度の減衰 [1/s]。 */
+    private static final double ANGULAR_DAMPING_AIR = 0.05;
+    /** 角速度の上限 [rad/s]（暴走よけの保険）。 */
+    private static final double MAX_ANGULAR_SPEED = 8.0;
 
     /**
      * ブロックを矩形にまとめて衝突形状を作る。
@@ -679,13 +685,19 @@ public final class Ship {
     /**
      * 地形との接触点を集める。
      *
-     * <p>構造体の各箱（OBB）と、その周囲の地形ブロック（AABB）の間に
-     * 分離軸判定（SAT）を行い、最小の押し出し軸を接触法線とする。
-     * 点サンプルではなく形状同士で判定するため、隙間に入り込む余地がない。</p>
+     * <p>構造体の各箱（OBB）と周囲の地形ボクセル（AABB）の組について、
+     * 分離量が最大のワールド軸（＝めり込みが最小の軸）を接触法線とする。
+     * ボクセル地形の接触面は必ず軸平行なので、斜めの法線を使うと
+     * ありえない姿勢で引っかかったり、真横へ弾き出されたりする。</p>
      *
+     * <p>さらに {@link #MARGIN} だけ手前から「接触予定」として扱う（投機的接触）。
+     * 法線方向の接近速度を「ちょうど表面に着く速さ」に制限するので、
+     * 1 ステップで深くめり込むことが原理的に起きない。</p>
+     *
+     * @param dt 1 ステップの秒数（接近速度の上限計算に使う）
      * @return 接触点の数
      */
-    private int collectContacts(ServerLevel level) {
+    private int collectContacts(ServerLevel level, double dt) {
         contacts.clear();
         if (boxes.isEmpty()) {
             return 0;
@@ -700,6 +712,9 @@ public final class Ship {
         BlockPos.MutableBlockPos probe = new BlockPos.MutableBlockPos();
 
         for (LocalBox box : boxes) {
+            if (contacts.size() >= MAX_CONTACTS) {
+                break;
+            }
             double hx = (box.maxX - box.minX) * 0.5;
             double hy = (box.maxY - box.minY) * 0.5;
             double hz = (box.maxZ - box.minZ) * 0.5;
@@ -712,19 +727,28 @@ public final class Ship {
             double ey = hx * Math.abs(u0.y) + hy * Math.abs(u1.y) + hz * Math.abs(u2.y);
             double ez = hx * Math.abs(u0.z) + hy * Math.abs(u1.z) + hz * Math.abs(u2.z);
 
-            int bx0 = Mth.floor(center.x - ex - 1.0e-3);
-            int bx1 = Mth.floor(center.x + ex + 1.0e-3);
-            int by0 = Mth.floor(center.y - ey - 1.0e-3);
-            int by1 = Mth.floor(center.y + ey + 1.0e-3);
-            int bz0 = Mth.floor(center.z - ez - 1.0e-3);
-            int bz1 = Mth.floor(center.z + ez + 1.0e-3);
+            // 速く動く構造体は 1 ステップで余白を飛び越える。
+            // 移動距離に応じて余白を広げ、必ず接触を「予告」できるようにする。
+            double reach = (velocity.length() + angularVelocity.length() * Math.max(ex, Math.max(ey, ez))) * dt + 0.02;
+            double pad = Math.min(MAX_MARGIN, Math.max(MARGIN, reach));
+
+            int bx0 = Mth.floor(center.x - ex - pad);
+            int bx1 = Mth.floor(center.x + ex + pad);
+            int by0 = Mth.floor(center.y - ey - pad);
+            int by1 = Mth.floor(center.y + ey + pad);
+            int bz0 = Mth.floor(center.z - ez - pad);
+            int bz1 = Mth.floor(center.z + ez + pad);
+
+            // 法線の向き（±X, ±Y, ±Z）ごとに分けて集める。
+            // 地面と壁の接触を混ぜて間引くと、支えが片寄って不安定になる。
+            java.util.List<java.util.List<Contact>> buckets = new java.util.ArrayList<>(6);
+            for (int i = 0; i < 6; i++) {
+                buckets.add(new java.util.ArrayList<>());
+            }
 
             for (int bx = bx0; bx <= bx1; bx++) {
                 for (int by = by0; by <= by1; by++) {
                     for (int bz = bz0; bz <= bz1; bz++) {
-                        if (contacts.size() >= MAX_CONTACTS) {
-                            return contacts.size();
-                        }
                         probe.set(bx, by, bz);
                         if (!level.hasChunkAt(probe)) {
                             continue;
@@ -739,37 +763,116 @@ public final class Ship {
                             continue;
                         }
                         AABB voxel = shape.bounds().move(bx, by, bz);
-                        Vec3 voxelCenter = voxel.getCenter();
-                        double[] hit = satObbAabb(center, hx, hy, hz, u0, u1, u2,
-                                voxelCenter, voxel.getXsize() * 0.5, voxel.getYsize() * 0.5,
-                                voxel.getZsize() * 0.5);
-                        if (hit == null) {
+                        Vec3 vc = voxel.getCenter();
+                        double vhx = voxel.getXsize() * 0.5;
+                        double vhy = voxel.getYsize() * 0.5;
+                        double vhz = voxel.getZsize() * 0.5;
+
+                        // 各ワールド軸での「分離量」（負ならめり込み）
+                        double sx = Math.abs(center.x - vc.x) - (ex + vhx);
+                        double sy = Math.abs(center.y - vc.y) - (ey + vhy);
+                        double sz = Math.abs(center.z - vc.z) - (ez + vhz);
+                        // どの軸でも余白より離れていれば接触しない
+                        if (Math.max(sx, Math.max(sy, sz)) > pad) {
                             continue;
                         }
-                        if (hit[1] < -0.9) {
-                            // 下向きに押し出す解は地形では選ばない（突き抜け防止）
-                            hit[1] = 1.0;
+                        // 斜め方向に離れている組を捨てる（余白込み SAT）
+                        if (obbAabbSeparated(center, hx, hy, hz, u0, u1, u2,
+                                vc, vhx, vhy, vhz, pad)) {
+                            continue;
                         }
-                        Vec3 normal = new Vec3(hit[0], hit[1], hit[2]);
-                        double radius = hx * Math.abs(normal.dot(u0))
-                                + hy * Math.abs(normal.dot(u1))
-                                + hz * Math.abs(normal.dot(u2));
-                        // 接触点は「箱の接触面」へボクセル中心を射影した点。
-                        // 大きな箱でも接触点が分散し、回転が正しく安定する。
-                        Vec3 facePoint = center.subtract(normal.scale(radius));
-                        Vec3 projected = voxelCenter.subtract(
-                                normal.scale(normal.dot(voxelCenter.subtract(facePoint))));
-                        // 接触点は必ず箱の内側に置く。箱の外の点で支えると
-                        // トルクが発生せず、ありえない角度で静止してしまう。
-                        Vec3 local = toLocal(projected);
-                        Vec3 clamped = new Vec3(
-                                Mth.clamp(local.x, box.minX, box.maxX),
-                                Mth.clamp(local.y, box.minY, box.maxY),
-                                Mth.clamp(local.z, box.minZ, box.maxZ));
-                        contacts.add(new Contact(toWorld(clamped), normal, hit[3]));
-                        deepest = Math.max(deepest, hit[3]);
+
+                        int axis = 0;
+                        double sep = sx;
+                        if (sy > sep) {
+                            axis = 1;
+                            sep = sy;
+                        }
+                        if (sz > sep) {
+                            axis = 2;
+                            sep = sz;
+                        }
+                        double depth = -sep;
+
+                        boolean positive;
+                        Vec3 normal;
+                        if (axis == 0) {
+                            positive = center.x >= vc.x;
+                            normal = new Vec3(positive ? 1.0 : -1.0, 0.0, 0.0);
+                        } else if (axis == 1) {
+                            // 下向きに押し出す解は使わない（地面へ埋めるだけになる）
+                            positive = true;
+                            normal = new Vec3(0.0, 1.0, 0.0);
+                        } else {
+                            positive = center.z >= vc.z;
+                            normal = new Vec3(0.0, 0.0, positive ? 1.0 : -1.0);
+                        }
+
+                        // 接触点: 箱の「地形を向いた面」に、ボクセル中心を
+                        // 接線方向へクランプした点。箱の外へは出さない。
+                        Vec3 lv = toLocal(vc);
+                        Vec3 ln = rotateToLocal(normal);
+                        double ax = Math.abs(ln.x);
+                        int k = 0;
+                        if (Math.abs(ln.y) > ax) {
+                            ax = Math.abs(ln.y);
+                            k = 1;
+                        }
+                        if (Math.abs(ln.z) > ax) {
+                            k = 2;
+                        }
+                        double[] mnv = {box.minX, box.minY, box.minZ};
+                        double[] mxv = {box.maxX, box.maxY, box.maxZ};
+                        double[] lc = {lv.x, lv.y, lv.z};
+                        double[] lnv = {ln.x, ln.y, ln.z};
+                        double[] out = new double[3];
+                        for (int i = 0; i < 3; i++) {
+                            if (i == k) {
+                                out[i] = lnv[i] > 0.0 ? mnv[i] : mxv[i];
+                            } else {
+                                out[i] = Mth.clamp(lc[i], mnv[i], mxv[i]);
+                            }
+                        }
+                        Vec3 point = toWorld(new Vec3(out[0], out[1], out[2]));
+
+                        int dir = axis * 2 + (positive ? 1 : 0);
+                        buckets.get(dir).add(new Contact(point, normal, depth));
+                        deepest = Math.max(deepest, depth);
                     }
                 }
+            }
+
+            // 向きごとに最大 4 点へ間引く（最深点＋最も散らばる点）
+            for (java.util.List<Contact> bucket : buckets) {
+                if (bucket.size() <= MAX_CONTACTS_PER_DIRECTION) {
+                    contacts.addAll(bucket);
+                    continue;
+                }
+                bucket.sort((a, b) -> Double.compare(b.depth, a.depth));
+                java.util.List<Contact> chosen = new java.util.ArrayList<>();
+                chosen.add(bucket.get(0));
+                while (chosen.size() < MAX_CONTACTS_PER_DIRECTION) {
+                    Contact best = null;
+                    double bestDistance = -1.0;
+                    for (Contact c : bucket) {
+                        if (chosen.contains(c)) {
+                            continue;
+                        }
+                        double nearest = Double.MAX_VALUE;
+                        for (Contact s : chosen) {
+                            nearest = Math.min(nearest, c.point.distanceTo(s.point));
+                        }
+                        if (nearest > bestDistance) {
+                            bestDistance = nearest;
+                            best = c;
+                        }
+                    }
+                    if (best == null) {
+                        break;
+                    }
+                    chosen.add(best);
+                }
+                contacts.addAll(chosen);
             }
         }
 
@@ -781,38 +884,33 @@ public final class Ship {
     }
 
     /**
-     * OBB と AABB の SAT。
+     * OBB と AABB（余白付き）が分離しているか。15 軸の分離軸判定。
      *
-     * @return {@code {nx, ny, nz, 深さ}}、交差していなければ {@code null}
+     * <p>「近いが触れていない」組を確実に落とすために使う。これが無いと
+     * 斜めに離れたボクセルから幽霊の接触が出て、構造体が勝手に押される。</p>
      */
-    private static double[] satObbAabb(Vec3 c, double h0, double h1, double h2,
-                                       Vec3 u0, Vec3 u1, Vec3 u2,
-                                       Vec3 voxelCenter, double vhx, double vhy, double vhz) {
-        Vec3 delta = c.subtract(voxelCenter);
-        double[] best = {Double.MAX_VALUE, 0.0, 1.0, 0.0};
+    private static boolean obbAabbSeparated(Vec3 c, double h0, double h1, double h2,
+                                            Vec3 u0, Vec3 u1, Vec3 u2,
+                                            Vec3 vc, double vhx, double vhy, double vhz,
+                                            double pad) {
+        Vec3 delta = c.subtract(vc);
+        double i0 = h0 + pad;
+        double i1 = h1 + pad;
+        double i2 = h2 + pad;
 
-        if (!testAxis(u0, delta, u0, u1, u2, h0, h1, h2, vhx, vhy, vhz, best)) {
-            return null;
-        }
-        if (!testAxis(u1, delta, u0, u1, u2, h0, h1, h2, vhx, vhy, vhz, best)) {
-            return null;
-        }
-        if (!testAxis(u2, delta, u0, u1, u2, h0, h1, h2, vhx, vhy, vhz, best)) {
-            return null;
+        if (axisSeparated(u0, delta, u0, u1, u2, i0, i1, i2, vhx, vhy, vhz)
+                || axisSeparated(u1, delta, u0, u1, u2, i0, i1, i2, vhx, vhy, vhz)
+                || axisSeparated(u2, delta, u0, u1, u2, i0, i1, i2, vhx, vhy, vhz)) {
+            return true;
         }
         Vec3 x = new Vec3(1.0, 0.0, 0.0);
         Vec3 y = new Vec3(0.0, 1.0, 0.0);
         Vec3 z = new Vec3(0.0, 0.0, 1.0);
-        if (!testAxis(x, delta, u0, u1, u2, h0, h1, h2, vhx, vhy, vhz, best)) {
-            return null;
+        if (axisSeparated(x, delta, u0, u1, u2, i0, i1, i2, vhx, vhy, vhz)
+                || axisSeparated(y, delta, u0, u1, u2, i0, i1, i2, vhx, vhy, vhz)
+                || axisSeparated(z, delta, u0, u1, u2, i0, i1, i2, vhx, vhy, vhz)) {
+            return true;
         }
-        if (!testAxis(y, delta, u0, u1, u2, h0, h1, h2, vhx, vhy, vhz, best)) {
-            return null;
-        }
-        if (!testAxis(z, delta, u0, u1, u2, h0, h1, h2, vhx, vhy, vhz, best)) {
-            return null;
-        }
-
         Vec3[] localAxes = {u0, u1, u2};
         Vec3[] worldAxes = {x, y, z};
         for (Vec3 a : localAxes) {
@@ -821,50 +919,33 @@ public final class Ship {
                 if (cross.lengthSqr() < 1.0e-6) {
                     continue;
                 }
-                if (!testAxis(cross.normalize(), delta, u0, u1, u2, h0, h1, h2, vhx, vhy, vhz, best)) {
-                    return null;
+                if (axisSeparated(cross.normalize(), delta, u0, u1, u2,
+                        i0, i1, i2, vhx, vhy, vhz)) {
+                    return true;
                 }
             }
         }
-
-        if (best[0] == Double.MAX_VALUE) {
-            return null;
-        }
-        // 法線はボクセル → OBB の向きにそろえる
-        if (best[1] * delta.x + best[2] * delta.y + best[3] * delta.z < 0.0) {
-            best[1] = -best[1];
-            best[2] = -best[2];
-            best[3] = -best[3];
-        }
-        return new double[] {best[1], best[2], best[3], best[0]};
+        return false;
     }
 
-    private static boolean testAxis(Vec3 axis, Vec3 delta, Vec3 u0, Vec3 u1, Vec3 u2,
-                                    double h0, double h1, double h2,
-                                    double vhx, double vhy, double vhz, double[] best) {
+    private static boolean axisSeparated(Vec3 axis, Vec3 delta, Vec3 u0, Vec3 u1, Vec3 u2,
+                                         double h0, double h1, double h2,
+                                         double vhx, double vhy, double vhz) {
         double ra = h0 * Math.abs(axis.dot(u0)) + h1 * Math.abs(axis.dot(u1)) + h2 * Math.abs(axis.dot(u2));
         double rb = vhx * Math.abs(axis.x) + vhy * Math.abs(axis.y) + vhz * Math.abs(axis.z);
-        double overlap = ra + rb - Math.abs(axis.dot(delta));
-        if (overlap <= 0.0) {
-            return false;
-        }
-        if (overlap < best[0]) {
-            best[0] = overlap;
-            best[1] = axis.x;
-            best[2] = axis.y;
-            best[3] = axis.z;
-        }
-        return true;
+        return ra + rb - Math.abs(axis.dot(delta)) <= 0.0;
     }
 
     // ------------------------------------------------------------------
-    // ソルバ（逐次インパルス）
+    // ソルバ（逐次インパルス + 投機的接触）
     // ------------------------------------------------------------------
 
     /**
      * 接触点に対して法線・摩擦のインパルスを反復して解く。
      *
-     * <p>反発係数 0（跳ねない）。めり込みは Baumgarte 安定化でゆっくり押し戻す。</p>
+     * <p>反発係数 0（跳ねない）。Baumgarte の押し戻しは使わない
+     * （速度に押し上げ成分が乗ると、地面から飛び上がって見える）。
+     * めり込みは {@link #correctPosition()} で位置だけ動かして直す。</p>
      */
     private void solveContacts(double dt) {
         if (contacts.isEmpty()) {
@@ -882,9 +963,10 @@ public final class Ship {
                 Vec3 rn = r.cross(contact.normal);
                 double k = invMass + contact.normal.dot(inverseInertiaWorld(rn).cross(r));
                 if (k > 1.0e-9) {
-                    double bias = 0.2 * Math.max(0.0, contact.depth - SLOP) / dt;
-                    bias = Math.min(bias, 1.5);
-                    double jn = (-vn + bias) / k;
+                    // 余白 g の分だけ接近を許す（depth = -g）。
+                    // これで表面にちょうど着地し、めり込まない。
+                    double target = contact.depth < 0.0 ? contact.depth / dt : 0.0;
+                    double jn = (target - vn) / k;
                     double previous = contact.normalImpulse;
                     contact.normalImpulse = Math.max(0.0, previous + jn);
                     jn = contact.normalImpulse - previous;
@@ -925,6 +1007,37 @@ public final class Ship {
         }
     }
 
+    /**
+     * めり込みを位置だけで押し戻す（速度は変えない）。
+     *
+     * <p>速度に押し戻し成分を入れないので、接地点で跳ねたり震えたりしない。</p>
+     */
+    private void correctPosition() {
+        Contact deepest = null;
+        for (Contact contact : contacts) {
+            if (deepest == null || contact.depth > deepest.depth) {
+                deepest = contact;
+            }
+        }
+        if (deepest == null) {
+            return;
+        }
+        double penetration = deepest.depth - SLOP;
+        if (penetration <= 0.0) {
+            return;
+        }
+        position = position.add(deepest.normal.scale(Math.min(MAX_CORRECTION, penetration * POSITION_CORRECTION)));
+    }
+
+    /** 上向きの支え（地面）があるか。 */
+    private boolean hasSupportContact() {
+        for (Contact contact : contacts) {
+            if (contact.normal.y > 0.5) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     /** そのワールド座標の列の地面の高さ [m]（表示用）。 */
     private double groundHeightAt(ServerLevel level, Vec3 point) {
@@ -956,25 +1069,6 @@ public final class Ship {
         Vector3f t = new Vector3f((float) local.x, (float) local.y, (float) local.z);
         inverseInertia.transform(t);
         return rotateToWorld(new Vec3(t.x, t.y, t.z));
-    }
-
-    /**
-     * 接地中に姿勢を水平へ戻す（物理的な安定化）。
-     *
-     * <p>傾き軸まわりの角速度を「水平に戻る向き」へ寄せる。急激にやると
-     * 不自然なので、目標角速度へ緩やかに近づける。</p>
-     */
-    private void stabilizeOrientation() {
-        Vec3 up = rotateToWorld(new Vec3(0.0, 1.0, 0.0));
-        Vec3 axis = up.cross(new Vec3(0.0, 1.0, 0.0));
-        double sin = axis.length();
-        if (sin < 1.0e-4) {
-            return;
-        }
-        double angle = Math.asin(Math.min(1.0, sin));
-        Vec3 target = axis.normalize().scale(angle * 5.0);
-        Vec3 delta = target.subtract(angularVelocity).scale(0.15);
-        angularVelocity = angularVelocity.add(delta);
     }
 
     /** 点にインパルスを与える（クランプなし・内部用）。 */
@@ -1035,7 +1129,7 @@ public final class Ship {
 
     /** いま接地しているか（スリープ中の起床判定用）。 */
     private boolean stillSupported(ServerLevel level) {
-        return collectContacts(level) > 0;
+        return collectContacts(level, FIXED_STEP) > 0;
     }
 
     // ------------------------------------------------------------------
