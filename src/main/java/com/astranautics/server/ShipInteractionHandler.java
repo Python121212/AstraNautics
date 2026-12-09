@@ -78,7 +78,8 @@ public final class ShipInteractionHandler {
                 }
                 direction = direction.normalize();
             }
-            Vec3 applyPoint = ship.getPosition().add(hitPoint.subtract(ship.getPosition()).scale(0.6));
+            // 重心に近い点に加える（回転しすぎて「くるくる回る」のを防ぐ）
+            Vec3 applyPoint = ship.getPosition().add(hitPoint.subtract(ship.getPosition()).scale(0.85));
             ship.applyImpulse(applyPoint, direction.scale(PUNCH_IMPULSE));
             player.resetFallDistance();
             return;

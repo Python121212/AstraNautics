@@ -336,13 +336,13 @@ public final class Ship {
         inverseInertia.transform(t);
         Vec3 deltaOmega = rotateToWorld(new Vec3(t.x, t.y, t.z));
 
-        double maxDeltaOmega = 2.0;
+        double maxDeltaOmega = 1.0;
         if (deltaOmega.length() > maxDeltaOmega) {
             deltaOmega = deltaOmega.normalize().scale(maxDeltaOmega);
         }
         angularVelocity = angularVelocity.add(deltaOmega);
-        if (angularVelocity.length() > 3.0) {
-            angularVelocity = angularVelocity.normalize().scale(3.0);
+        if (angularVelocity.length() > 1.5) {
+            angularVelocity = angularVelocity.normalize().scale(1.5);
         }
     }
 
@@ -438,6 +438,10 @@ public final class Ship {
         // 摩擦（ソルバ）でほぼ止まるが、残留の回転だけ軽く落とす
         angularVelocity = angularVelocity.scale(0.95);
 
+        // 接地中は水平へ落ち着かせる。倒れかけの不安定な姿勢や、
+        // 摩擦で楔のように立った姿勢がそのまま残るのを防ぐ。
+        stabilizeOrientation();
+
         if (maxPenetration > 0.08) {
             settledTicks = 0;
             return;
@@ -445,7 +449,7 @@ public final class Ship {
         // 大きく傾いた姿勢でスリープすると、倒れるはずの構造体が
         // ありえない角度のまま固まってしまう。十分に支えられている場合のみ許可する。
         double uprightness = rotateToWorld(new Vec3(0.0, 1.0, 0.0)).y;
-        if (Math.abs(uprightness) < 0.94 && contactCount < 4) {
+        if (uprightness < 0.98) {
             settledTicks = 0;
             return;
         }
@@ -508,6 +512,12 @@ public final class Ship {
     }
 
     private void integrateRotation(double dt) {
+        // 角速度の上限（暴走・回り続け防止）
+        double w2 = angularVelocity.lengthSqr();
+        if (w2 > 2.25) {
+            angularVelocity = angularVelocity.normalize().scale(1.5);
+        }
+
         // 空気抵抗 / 接地摩擦による角速度の減衰（これが無いと回り続ける）
         double damping = onGround ? 5.0 : 0.8;
         double factor = Math.max(0.0, 1.0 - damping * dt);
@@ -557,14 +567,22 @@ public final class Ship {
     private static final class Contact {
         Vec3 point;
         Vec3 normal;
+        /** 接線基底（固定）。反復ごとに向きが変わると回転を注入してしまう。 */
+        Vec3 tangentU;
+        Vec3 tangentV;
         double depth;
         double normalImpulse;
-        double tangentImpulse;
+        double tangentUImpulse;
+        double tangentVImpulse;
 
         Contact(Vec3 point, Vec3 normal, double depth) {
             this.point = point;
             this.normal = normal;
             this.depth = depth;
+            // 法線に垂直な固定基底（毎回作り直さない）
+            Vec3 reference = Math.abs(normal.y) < 0.9 ? new Vec3(0.0, 1.0, 0.0) : new Vec3(1.0, 0.0, 0.0);
+            this.tangentU = reference.cross(normal).normalize();
+            this.tangentV = normal.cross(this.tangentU);
         }
     }
 
@@ -858,48 +876,55 @@ public final class Ship {
             for (Contact contact : contacts) {
                 Vec3 r = contact.point.subtract(position);
                 Vec3 velocityAtPoint = velocity.add(angularVelocity.cross(r));
+
+                // --- 法線（反発 0）---
                 double vn = velocityAtPoint.dot(contact.normal);
                 Vec3 rn = r.cross(contact.normal);
                 double k = invMass + contact.normal.dot(inverseInertiaWorld(rn).cross(r));
-                if (k <= 1.0e-9) {
+                if (k > 1.0e-9) {
+                    double bias = 0.2 * Math.max(0.0, contact.depth - SLOP) / dt;
+                    bias = Math.min(bias, 1.5);
+                    double jn = (-vn + bias) / k;
+                    double previous = contact.normalImpulse;
+                    contact.normalImpulse = Math.max(0.0, previous + jn);
+                    jn = contact.normalImpulse - previous;
+                    applyImpulseAt(contact.normal.scale(jn), contact.point);
+                }
+
+                // --- 摩擦（固定基底 2 軸 + 摩擦円錐クランプ）---
+                if (contact.normalImpulse <= 0.0) {
                     continue;
                 }
-
-                double bias = 0.2 * Math.max(0.0, contact.depth - SLOP) / dt;
-                bias = Math.min(bias, 1.5);
-                double jn = (-vn + bias) / k;
-                double previous = contact.normalImpulse;
-                contact.normalImpulse = Math.max(0.0, previous + jn);
-                jn = contact.normalImpulse - previous;
-                applyImpulseAt(contact.normal.scale(jn), contact.point);
-
-                // 摩擦
                 Vec3 v2 = velocity.add(angularVelocity.cross(r));
-                Vec3 tangentVelocity = v2.subtract(contact.normal.scale(v2.dot(contact.normal)));
-                if (tangentVelocity.lengthSqr() > 1.0e-8) {
-                    Vec3 tangent = tangentVelocity.normalize();
-                    Vec3 rt = r.cross(tangent);
-                    double kt = invMass + tangent.dot(inverseInertiaWorld(rt).cross(r));
-                    if (kt > 1.0e-9) {
-                        double jt = -v2.dot(tangent) / kt;
-                        double maxFriction = FRICTION * contact.normalImpulse;
-                        double previousT = contact.tangentImpulse;
-                        contact.tangentImpulse = Mth.clamp(previousT + jt, -maxFriction, maxFriction);
-                        jt = contact.tangentImpulse - previousT;
-                        applyImpulseAt(tangent.scale(jt), contact.point);
-                    }
+                double vtU = v2.dot(contact.tangentU);
+                double vtV = v2.dot(contact.tangentV);
+
+                Vec3 ru = r.cross(contact.tangentU);
+                Vec3 rv = r.cross(contact.tangentV);
+                double ktU = invMass + contact.tangentU.dot(inverseInertiaWorld(ru).cross(r));
+                double ktV = invMass + contact.tangentV.dot(inverseInertiaWorld(rv).cross(r));
+
+                double jtU = ktU > 1.0e-9 ? -vtU / ktU : 0.0;
+                double jtV = ktV > 1.0e-9 ? -vtV / ktV : 0.0;
+
+                double nextU = contact.tangentUImpulse + jtU;
+                double nextV = contact.tangentVImpulse + jtV;
+                double max = FRICTION * contact.normalImpulse;
+                double length = Math.sqrt(nextU * nextU + nextV * nextV);
+                if (length > max && length > 1.0e-9) {
+                    double scale = max / length;
+                    nextU *= scale;
+                    nextV *= scale;
                 }
+                double dU = nextU - contact.tangentUImpulse;
+                double dV = nextV - contact.tangentVImpulse;
+                contact.tangentUImpulse = nextU;
+                contact.tangentVImpulse = nextV;
+                applyImpulseAt(contact.tangentU.scale(dU).add(contact.tangentV.scale(dV)), contact.point);
             }
         }
     }
 
-    /** 慣性テンソル（ワールド）をベクトルに適用する。 */
-    private Vec3 inverseInertiaWorld(Vec3 v) {
-        Vec3 local = rotateToLocal(v);
-        Vector3f t = new Vector3f((float) local.x, (float) local.y, (float) local.z);
-        inverseInertia.transform(t);
-        return rotateToWorld(new Vec3(t.x, t.y, t.z));
-    }
 
     /** そのワールド座標の列の地面の高さ [m]（表示用）。 */
     private double groundHeightAt(ServerLevel level, Vec3 point) {
