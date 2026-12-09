@@ -390,8 +390,9 @@ public final class Ship {
     /** 1 固定ステップ分だけ積分する。 */
     public void step(ServerLevel level, double dt) {
         if (sleeping) {
-            // 支えが無くなっていたら（地面が消えた/建て増しで重心がずれた等）起床する
-            if (stillSupported(level)) {
+            // 支えが無くなっていたら（地面が消えた/建て増しで重心がずれた等）起床する。
+            // 強くめり込んだまま眠っている場合も、姿勢を直すために起こす。
+            if (stillSupported(level) && maxPenetration <= 0.05) {
                 return;
             }
             sleeping = false;
@@ -437,23 +438,26 @@ public final class Ship {
             return;
         }
 
-        if (maxPenetration > 0.08) {
+        // めり込んだまま固まると「地面に刺さったまま」に見えるので、深いめり込みでは眠らせない
+        if (maxPenetration > 0.02) {
             settledTicks = 0;
             return;
         }
 
-        // 傾いた姿勢でも、実際に地面に支えられていれば物理的に正しい静止なので
-        // スリープしてよい（onGround は「上向きの支えがある」場合のみ true）。
         boolean slow = velocity.lengthSqr() < 4.0e-4 && angularVelocity.lengthSqr() < 4.0e-4;
-        if (slow) {
-            settledTicks++;
-            if (settledTicks >= 10) {
-                velocity = Vec3.ZERO;
-                angularVelocity = Vec3.ZERO;
-                sleeping = true;
-            }
-        } else {
+        if (!slow) {
             settledTicks = 0;
+            return;
+        }
+        settledTicks++;
+        // 傾いた姿勢でも支えられていれば物理的に正しい静止なので許可する。
+        // ただし 1 点・1 辺で支えているだけの不安定な姿勢は眠らせない
+        // （そのまま固まると「変な角度で立ったまま」になる）。
+        boolean stable = hasStableSupport() || groundSupportCount() >= 2 && settledTicks >= 30;
+        if (settledTicks >= 10 && stable) {
+            velocity = Vec3.ZERO;
+            angularVelocity = Vec3.ZERO;
+            sleeping = true;
         }
     }
 
@@ -471,8 +475,9 @@ public final class Ship {
 
     public String debugString() {
         return String.format(
-                "ship#%d pos=(%.2f, %.2f, %.2f) mass=%.0fkg vel=%.2fm/s omega=%.2frad/s contact=%d ground=%.2f pen=%.3f lowest=%.2f onGround=%s sleeping=%s",
+                "ship#%d pos=(%.2f, %.2f, %.2f) mass=%.0fkg vel=%.2fm/s omega=%.2frad/s tilt=%.1fdeg contact=%d ground=%.2f pen=%.3f lowest=%.2f onGround=%s sleeping=%s",
                 id, position.x, position.y, position.z, mass, velocity.length(), angularVelocity.length(),
+                Math.toDegrees(Math.acos(Math.max(-1.0, Math.min(1.0, rotateToWorld(new Vec3(0.0, 1.0, 0.0)).y)))),
                 contactCount, groundHeight, maxPenetration, lowestPoint(), onGround, sleeping);
     }
 
@@ -1010,33 +1015,114 @@ public final class Ship {
     /**
      * めり込みを位置だけで押し戻す（速度は変えない）。
      *
-     * <p>速度に押し戻し成分を入れないので、接地点で跳ねたり震えたりしない。</p>
+     * <p>速度に押し戻し成分を入れないので、接地点で跳ねたり震えたりしない。
+     * 法線の向き（±X/±Y/±Z）ごとに最深の接触だけを使い、その平均だけ動かす。
+     * 1 点だけを見ると、壁と地面の両方に埋まったときに片方しか直らない。</p>
      */
     private void correctPosition() {
-        Contact deepest = null;
+        double[] bestDepth = new double[6];
+        Vec3[] bestNormal = new Vec3[6];
+        int found = 0;
         for (Contact contact : contacts) {
-            if (deepest == null || contact.depth > deepest.depth) {
-                deepest = contact;
+            double penetration = contact.depth - SLOP;
+            if (penetration <= 0.0) {
+                continue;
+            }
+            int dir;
+            if (Math.abs(contact.normal.y) > 0.5) {
+                dir = contact.normal.y > 0.0 ? 0 : 1;
+            } else if (Math.abs(contact.normal.x) > 0.5) {
+                dir = contact.normal.x > 0.0 ? 2 : 3;
+            } else {
+                dir = contact.normal.z > 0.0 ? 4 : 5;
+            }
+            if (bestNormal[dir] == null || penetration > bestDepth[dir]) {
+                if (bestNormal[dir] == null) {
+                    found++;
+                }
+                bestDepth[dir] = penetration;
+                bestNormal[dir] = contact.normal;
             }
         }
-        if (deepest == null) {
+        if (found == 0) {
             return;
         }
-        double penetration = deepest.depth - SLOP;
-        if (penetration <= 0.0) {
-            return;
+        Vec3 sum = Vec3.ZERO;
+        for (int i = 0; i < 6; i++) {
+            if (bestNormal[i] == null) {
+                continue;
+            }
+            sum = sum.add(bestNormal[i].scale(Math.min(MAX_CORRECTION, bestDepth[i] * POSITION_CORRECTION)));
         }
-        position = position.add(deepest.normal.scale(Math.min(MAX_CORRECTION, penetration * POSITION_CORRECTION)));
+        position = position.add(sum.scale(1.0 / found));
+    }
+
+    /**
+     * 上向きの接触点が作る支持多角形の内側に重心があるか。
+     *
+     * <p>1 点や 1 辺で支えられているだけの姿勢は、実際には倒れるはずの
+     * 不安定な姿勢なので、そのままスリープさせない（変な角度で固まる原因）。</p>
+     */
+    private boolean hasStableSupport() {
+        java.util.List<Vec3> points = new java.util.ArrayList<>();
+        for (Contact contact : contacts) {
+            if (contact.normal.y > 0.5) {
+                points.add(contact.point);
+            }
+        }
+        if (points.size() < 3) {
+            return false;
+        }
+        // XZ 平面の凸包（単調連鎖）
+        points.sort((a, b) -> a.x != b.x ? Double.compare(a.x, b.x) : Double.compare(a.z, b.z));
+        java.util.List<double[]> hull = new java.util.ArrayList<>();
+        for (int pass = 0; pass < 2; pass++) {
+            int start = hull.size();
+            for (int i = 0; i < points.size(); i++) {
+                Vec3 p = points.get(pass == 0 ? i : points.size() - 1 - i);
+                double[] q = {p.x, p.z};
+                while (hull.size() >= start + 2
+                        && cross(hull.get(hull.size() - 2), hull.get(hull.size() - 1), q) <= 0.0) {
+                    hull.remove(hull.size() - 1);
+                }
+                hull.add(q);
+            }
+            hull.remove(hull.size() - 1);
+        }
+        if (hull.size() < 3) {
+            return false;
+        }
+        double cx = position.x;
+        double cz = position.z;
+        for (int i = 0; i < hull.size(); i++) {
+            double[] a = hull.get(i);
+            double[] b = hull.get((i + 1) % hull.size());
+            double[] point = {cx, cz};
+            if (cross(a, b, point) < 0.0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static double cross(double[] o, double[] a, double[] b) {
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
     }
 
     /** 上向きの支え（地面）があるか。 */
     private boolean hasSupportContact() {
+        return groundSupportCount() > 0;
+    }
+
+    /** 上向きの接触点の数。 */
+    private int groundSupportCount() {
+        int count = 0;
         for (Contact contact : contacts) {
             if (contact.normal.y > 0.5) {
-                return true;
+                count++;
             }
         }
-        return false;
+        return count;
     }
 
     /** そのワールド座標の列の地面の高さ [m]（表示用）。 */

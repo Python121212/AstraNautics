@@ -26,3 +26,5 @@ Thumbs.db
 
 # ローカルメモ
 *.local.md
+__pycache__/
+*.pyc
