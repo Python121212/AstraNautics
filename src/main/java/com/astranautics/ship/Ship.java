@@ -480,6 +480,12 @@ public final class Ship {
         if (slow) {
             settledTicks++;
             if (settledTicks >= 10) {
+                // 眠る前にめり込みを残さない: 最も深い接触点を地表に合わせる。
+                // これをしないと 1cm 前後沈んだまま固定され「少しめり込んで」見える。
+                double lift = maxPenetration - CONTACT_RADIUS;
+                if (lift > 0.0 && lift < 0.25) {
+                    position = position.add(0.0, lift, 0.0);
+                }
                 velocity = Vec3.ZERO;
                 angularVelocity = Vec3.ZERO;
                 sleeping = true;
