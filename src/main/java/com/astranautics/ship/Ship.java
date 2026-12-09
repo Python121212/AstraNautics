@@ -442,6 +442,14 @@ public final class Ship {
             settledTicks = 0;
             return;
         }
+        // 大きく傾いた姿勢でスリープすると、倒れるはずの構造体が
+        // ありえない角度のまま固まってしまう。十分に支えられている場合のみ許可する。
+        double uprightness = rotateToWorld(new Vec3(0.0, 1.0, 0.0)).y;
+        if (Math.abs(uprightness) < 0.94 && contactCount < 4) {
+            settledTicks = 0;
+            return;
+        }
+
         boolean slow = velocity.lengthSqr() < 4.0e-4 && angularVelocity.lengthSqr() < 4.0e-4;
         if (slow) {
             settledTicks++;
@@ -731,9 +739,16 @@ public final class Ship {
                         // 接触点は「箱の接触面」へボクセル中心を射影した点。
                         // 大きな箱でも接触点が分散し、回転が正しく安定する。
                         Vec3 facePoint = center.subtract(normal.scale(radius));
-                        Vec3 point = voxelCenter.subtract(
+                        Vec3 projected = voxelCenter.subtract(
                                 normal.scale(normal.dot(voxelCenter.subtract(facePoint))));
-                        contacts.add(new Contact(point, normal, hit[3]));
+                        // 接触点は必ず箱の内側に置く。箱の外の点で支えると
+                        // トルクが発生せず、ありえない角度で静止してしまう。
+                        Vec3 local = toLocal(projected);
+                        Vec3 clamped = new Vec3(
+                                Mth.clamp(local.x, box.minX, box.maxX),
+                                Mth.clamp(local.y, box.minY, box.maxY),
+                                Mth.clamp(local.z, box.minZ, box.maxZ));
+                        contacts.add(new Contact(toWorld(clamped), normal, hit[3]));
                         deepest = Math.max(deepest, hit[3]);
                     }
                 }
