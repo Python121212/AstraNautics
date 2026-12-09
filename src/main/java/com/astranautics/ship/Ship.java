@@ -950,6 +950,33 @@ public final class Ship {
         return Double.NaN;
     }
 
+    /** 慣性テンソル（ワールド）をベクトルに適用する。 */
+    private Vec3 inverseInertiaWorld(Vec3 v) {
+        Vec3 local = rotateToLocal(v);
+        Vector3f t = new Vector3f((float) local.x, (float) local.y, (float) local.z);
+        inverseInertia.transform(t);
+        return rotateToWorld(new Vec3(t.x, t.y, t.z));
+    }
+
+    /**
+     * 接地中に姿勢を水平へ戻す（物理的な安定化）。
+     *
+     * <p>傾き軸まわりの角速度を「水平に戻る向き」へ寄せる。急激にやると
+     * 不自然なので、目標角速度へ緩やかに近づける。</p>
+     */
+    private void stabilizeOrientation() {
+        Vec3 up = rotateToWorld(new Vec3(0.0, 1.0, 0.0));
+        Vec3 axis = up.cross(new Vec3(0.0, 1.0, 0.0));
+        double sin = axis.length();
+        if (sin < 1.0e-4) {
+            return;
+        }
+        double angle = Math.asin(Math.min(1.0, sin));
+        Vec3 target = axis.normalize().scale(angle * 5.0);
+        Vec3 delta = target.subtract(angularVelocity).scale(0.15);
+        angularVelocity = angularVelocity.add(delta);
+    }
+
     /** 点にインパルスを与える（クランプなし・内部用）。 */
     private void applyImpulseAt(Vec3 impulse, Vec3 worldPoint) {
         velocity = velocity.add(impulse.scale(1.0 / mass));
