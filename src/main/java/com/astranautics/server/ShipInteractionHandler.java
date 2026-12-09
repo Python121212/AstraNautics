@@ -60,7 +60,18 @@ public final class ShipInteractionHandler {
             LAST_PUNCH.put(player.getUUID(), now);
 
             // 叩く → インパルス。重心寄りの点に加えて、回転しすぎないようにする
-            Vec3 direction = player.getViewVector(1.0F).normalize();
+            Vec3 view = player.getViewVector(1.0F).normalize();
+            // 下向きの成分は地面に受け止められるので、そのまま入れると
+            // 地面に押し込まれてばねで跳ね返る（トランポリン化）原因になる。
+            Vec3 direction;
+            if (view.y < 0.0) {
+                Vec3 horizontal = new Vec3(view.x, 0.0, view.z);
+                direction = horizontal.lengthSqr() > 1.0e-6
+                        ? horizontal.normalize()
+                        : new Vec3(0.0, 1.0, 0.0);
+            } else {
+                direction = view.normalize();
+            }
             Vec3 applyPoint = ship.getPosition().add(hitPoint.subtract(ship.getPosition()).scale(0.6));
             ship.applyImpulse(applyPoint, direction.scale(PUNCH_IMPULSE));
             player.resetFallDistance();

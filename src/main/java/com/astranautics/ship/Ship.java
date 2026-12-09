@@ -456,9 +456,14 @@ public final class Ship {
             settledTicks = 0;
             return;
         }
-        // 地面との摩擦（水平のみ）。垂直は接触ソルバのばね・ダンパに任せる
+        // 地面との摩擦（水平のみ）
         velocity = new Vec3(velocity.x * 0.82, velocity.y, velocity.z * 0.82);
         angularVelocity = angularVelocity.scale(0.9);
+
+        // 接地中に残った上向き速度は「跳ね」になるので消す（反発係数 0）
+        if (velocity.y > 0.0 && maxPenetration < 0.15) {
+            velocity = new Vec3(velocity.x, 0.0, velocity.z);
+        }
 
         boolean slow = velocity.lengthSqr() < 4.0e-4 && angularVelocity.lengthSqr() < 4.0e-4;
         if (maxPenetration > 0.08) {
@@ -614,7 +619,7 @@ public final class Ship {
 
         double totalStiffness = mass * 700.0;
         double stiffness = totalStiffness / count;
-        double damping = 2.0 * Math.sqrt(totalStiffness * mass) * 0.7 / count;
+        double damping = 2.0 * Math.sqrt(totalStiffness * mass) * 1.0 / count;
         double maxImpulse = mass * 9.80665 * dt * 8.0;
 
         int contacts = 0;
@@ -668,56 +673,31 @@ public final class Ship {
      * 構造体そのものを押し出す。1 ステップあたりの移動量は制限する。</p>
      */
     private void resolveWalls(ServerLevel level) {
-        double pushX = 0.0;
-        double pushZ = 0.0;
+        double[] push = {0.0, 0.0};
         boolean hit = false;
 
+        // 1) 外形の接触点（浅いめり込みを検出）
         for (Vec3 local : contactPoints) {
-            Vec3 point = toWorld(local);
-            BlockPos bp = BlockPos.containing(point);
-            if (!level.hasChunkAt(bp)) {
+            hit |= accumulateWallPush(level, toWorld(local), push);
+        }
+        // 2) 各ブロックの中心（面の途中に刺さった柱などを検出）
+        int total = blocks.size();
+        int step = Math.max(1, total / 64);
+        int index = 0;
+        for (BlockPos bp : blocks.keySet()) {
+            if (index++ % step != 0) {
                 continue;
             }
-            BlockState state = level.getBlockState(bp);
-            if (state.isAir()) {
-                continue;
-            }
-            net.minecraft.world.phys.shapes.VoxelShape shape = state.getCollisionShape(level, bp);
-            if (shape.isEmpty()) {
-                continue;
-            }
-            AABB box = shape.bounds().move(bp.getX(), bp.getY(), bp.getZ());
-            if (!box.contains(point)) {
-                continue;
-            }
-            // ブロック上端の近くにいるなら「床に乗っている」ので横には押さない
-            if (box.maxY - point.y < 0.1) {
-                continue;
-            }
-            hit = true;
-            double ex1 = point.x - box.minX;
-            double ex2 = box.maxX - point.x;
-            double ez1 = point.z - box.minZ;
-            double ez2 = box.maxZ - point.z;
-            double min = Math.min(Math.min(ex1, ex2), Math.min(ez1, ez2));
-            if (min == ex1) {
-                pushX = Math.min(pushX, -(ex1 + 1.0e-3));
-            } else if (min == ex2) {
-                pushX = Math.max(pushX, ex2 + 1.0e-3);
-            } else if (min == ez1) {
-                pushZ = Math.min(pushZ, -(ez1 + 1.0e-3));
-            } else {
-                pushZ = Math.max(pushZ, ez2 + 1.0e-3);
-            }
+            hit |= accumulateWallPush(level, blockWorldCenter(bp), push);
         }
 
         if (!hit) {
             return;
         }
 
-        double limit = 0.05;
-        double dx = Mth.clamp(pushX, -limit, limit);
-        double dz = Mth.clamp(pushZ, -limit, limit);
+        double limit = 0.08;
+        double dx = Mth.clamp(push[0], -limit, limit);
+        double dz = Mth.clamp(push[1], -limit, limit);
         if (dx != 0.0) {
             position = position.add(dx, 0.0, 0.0);
             if (Math.signum(velocity.x) != Math.signum(dx)) {
@@ -730,7 +710,51 @@ public final class Ship {
                 velocity = new Vec3(velocity.x, velocity.y, 0.0);
             }
         }
-        angularVelocity = angularVelocity.scale(0.5);
+        // 壁ずりしている間は回転も落とす
+        angularVelocity = angularVelocity.scale(0.6);
+    }
+
+    /**
+     * 1 点について壁へのめり込みを調べ、押し出し量を {@code push[0]=X, push[1]=Z} に積む。
+     *
+     * @return めり込んでいたら true
+     */
+    private boolean accumulateWallPush(ServerLevel level, Vec3 point, double[] push) {
+        BlockPos bp = BlockPos.containing(point);
+        if (!level.hasChunkAt(bp)) {
+            return false;
+        }
+        BlockState state = level.getBlockState(bp);
+        if (state.isAir()) {
+            return false;
+        }
+        net.minecraft.world.phys.shapes.VoxelShape shape = state.getCollisionShape(level, bp);
+        if (shape.isEmpty()) {
+            return false;
+        }
+        AABB box = shape.bounds().move(bp.getX(), bp.getY(), bp.getZ());
+        if (!box.contains(point)) {
+            return false;
+        }
+        // ブロック上端の近くなら「床に乗っている」ので横には押さない
+        if (box.maxY - point.y < 0.1) {
+            return false;
+        }
+        double ex1 = point.x - box.minX;
+        double ex2 = box.maxX - point.x;
+        double ez1 = point.z - box.minZ;
+        double ez2 = box.maxZ - point.z;
+        double min = Math.min(Math.min(ex1, ex2), Math.min(ez1, ez2));
+        if (min == ex1) {
+            push[0] = Math.min(push[0], -(ex1 + 1.0e-3));
+        } else if (min == ex2) {
+            push[0] = Math.max(push[0], ex2 + 1.0e-3);
+        } else if (min == ez1) {
+            push[1] = Math.min(push[1], -(ez1 + 1.0e-3));
+        } else {
+            push[1] = Math.max(push[1], ez2 + 1.0e-3);
+        }
+        return true;
     }
 
     /** 底面ブロックの底面中心（ローカル空間 [m]）。 */
